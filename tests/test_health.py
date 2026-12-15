@@ -9,7 +9,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HEALTH_PATH = ROOT / "custom_components" / "gtfs_rt" / "health.py"
-SPEC = importlib.util.spec_from_file_location("gtfs_rt_health", HEALTH_PATH)
+# health.py uses package-relative imports; load it inside a package stub.
+_PACKAGE = sys.modules.get("custom_components.gtfs_rt")
+if _PACKAGE is None or not hasattr(_PACKAGE, "__path__"):
+    _PACKAGE = types.ModuleType("custom_components.gtfs_rt")
+    _PACKAGE.__path__ = [str(HEALTH_PATH.parent)]
+    sys.modules.setdefault("custom_components", types.ModuleType("custom_components"))
+    sys.modules["custom_components.gtfs_rt"] = _PACKAGE
+SPEC = importlib.util.spec_from_file_location("custom_components.gtfs_rt.health", HEALTH_PATH)
 HEALTH = importlib.util.module_from_spec(SPEC)
 assert SPEC and SPEC.loader
 sys.modules.setdefault("requests", types.SimpleNamespace(get=None))
@@ -119,6 +126,68 @@ class StaticScheduleValidatorTests(unittest.TestCase):
 
         self.assertEqual(self.validator.get_route_label("100214"), "372")
 
+    def test_refresh_failure_keeps_previous_snapshot(self):
+        now = dt.datetime(2026, 4, 3, 14, 0, tzinfo=dt.timezone.utc)
+        self.validator._refresh_interval = dt.timedelta(hours=1)
+        self.validator._last_refresh = now - dt.timedelta(hours=2)
+        calls = []
+
+        def failing_get(url, **kwargs):
+            calls.append(kwargs)
+            raise OSError("network down")
+
+        original = HEALTH.requests
+        HEALTH.requests = types.SimpleNamespace(get=failing_get)
+        try:
+            status = self.validator.get_status("100214", "23895", now)
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(calls[0]["allow_redirects"])
+            self.assertEqual(status.status, STATUS_SERVICE_EXPECTED)
+            self.assertEqual(self.validator._load_error, "OSError")
+
+            # During the retry backoff the old snapshot keeps serving without a request.
+            status = self.validator.get_status("100214", "23895", now + dt.timedelta(minutes=2))
+            self.assertEqual(status.status, STATUS_SERVICE_EXPECTED)
+            self.assertEqual(len(calls), 1)
+        finally:
+            HEALTH.requests = original
+
+    def test_initial_load_failure_reports_lookup_failure(self):
+        validator = StaticScheduleValidator(
+            "https://example.com/google_transit.zip",
+            [("100214", "23895")],
+            refresh_interval=dt.timedelta(days=1),
+        )
+
+        def failing_get(url, **kwargs):
+            raise OSError("network down")
+
+        original = HEALTH.requests
+        HEALTH.requests = types.SimpleNamespace(get=failing_get)
+        try:
+            status = validator.get_status(
+                "100214", "23895", dt.datetime(2026, 4, 3, 14, 0, tzinfo=dt.timezone.utc)
+            )
+        finally:
+            HEALTH.requests = original
+        self.assertEqual(status.status, HEALTH.STATUS_LOOKUP_FAILED)
+
+
+    def test_snapshot_older_than_grace_reports_lookup_failure(self):
+        now = dt.datetime(2026, 4, 3, 14, 0, tzinfo=dt.timezone.utc)
+        self.validator._refresh_interval = dt.timedelta(days=1)
+        self.validator._last_refresh = now - dt.timedelta(days=1) - HEALTH.STALE_SCHEDULE_GRACE
+
+        def failing_get(url, **kwargs):
+            raise OSError("network down")
+
+        original = HEALTH.requests
+        HEALTH.requests = types.SimpleNamespace(get=failing_get)
+        try:
+            status = self.validator.get_status("100214", "23895", now)
+        finally:
+            HEALTH.requests = original
+        self.assertEqual(status.status, HEALTH.STATUS_LOOKUP_FAILED)
 
 if __name__ == "__main__":
     unittest.main()

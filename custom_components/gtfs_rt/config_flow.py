@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import copy
+from string import Formatter
 import hashlib
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -28,6 +29,22 @@ _FEED_FIELDS = (
     "headers",
     "transit_api_key",
 )
+
+
+def valid_stop_arrivals_template(template):
+    """Require plain ``{stop_id}`` fields in the request so formatting is safe."""
+    try:
+        fields = [
+            (field, spec, conversion)
+            for _literal, field, spec, conversion in Formatter().parse(template)
+            if field is not None
+        ]
+    except ValueError:
+        return False
+    if not fields or any(field != "stop_id" or spec or conversion for field, spec, conversion in fields):
+        return False
+    # A placeholder only in the fragment never reaches the server.
+    return "{stop_id}" in template.split("#", 1)[0]
 
 
 def _strip_input(values):
@@ -139,6 +156,9 @@ async def _validate_feed(hass, data):
             valid = False
         if not valid:
             errors[key] = "invalid_url"
+    template = data.get("stop_arrivals_url_template")
+    if template and "stop_arrivals_url_template" not in errors and not valid_stop_arrivals_template(template):
+        errors["stop_arrivals_url_template"] = "invalid_template"
     headers = data.get("headers", {})
     if not isinstance(headers, dict) or any(
         not isinstance(key, str) or not isinstance(value, str)

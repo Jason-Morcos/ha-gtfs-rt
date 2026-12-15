@@ -8,20 +8,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 sys.modules.setdefault("requests", types.SimpleNamespace(get=None))
 
+PACKAGE = types.ModuleType("custom_components.gtfs_rt")
+PACKAGE.__path__ = [str(ROOT / "custom_components" / "gtfs_rt")]
+sys.modules.setdefault("custom_components", types.ModuleType("custom_components"))
+sys.modules["custom_components.gtfs_rt"] = PACKAGE
+
 HEALTH_SPEC = importlib.util.spec_from_file_location(
-    "gtfs_rt_health",
+    "custom_components.gtfs_rt.health",
     ROOT / "custom_components" / "gtfs_rt" / "health.py",
 )
 HEALTH = importlib.util.module_from_spec(HEALTH_SPEC)
 assert HEALTH_SPEC and HEALTH_SPEC.loader
 sys.modules[HEALTH_SPEC.name] = HEALTH
 HEALTH_SPEC.loader.exec_module(HEALTH)
-
-PACKAGE = types.ModuleType("custom_components.gtfs_rt")
-PACKAGE.__path__ = [str(ROOT / "custom_components" / "gtfs_rt")]
-sys.modules.setdefault("custom_components", types.ModuleType("custom_components"))
-sys.modules["custom_components.gtfs_rt"] = PACKAGE
-sys.modules["custom_components.gtfs_rt.health"] = HEALTH
 
 AVAILABILITY_SPEC = importlib.util.spec_from_file_location(
     "custom_components.gtfs_rt.availability",
@@ -88,6 +87,26 @@ class AvailabilityTests(unittest.TestCase):
             )
         )
 
+
+    def test_realtime_departures_override_schedule_config_problem(self):
+        schedule_status = ScheduleStatus(
+            status=STATUS_INVALID_STOP,
+            route_exists=True,
+            stop_exists=False,
+            route_serves_stop=False,
+            service_today=False,
+            service_expected_now=False,
+            next_scheduled_departure=None,
+            problem_reason="stop missing from an old snapshot",
+        )
+
+        self.assertFalse(
+            should_mark_entity_unavailable(
+                last_trip_update_error=None,
+                schedule_status=schedule_status,
+                has_realtime_departures=True,
+            )
+        )
 
 if __name__ == "__main__":
     unittest.main()

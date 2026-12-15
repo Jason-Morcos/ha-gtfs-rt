@@ -157,7 +157,7 @@ class SensorUpdateTests(unittest.TestCase):
 
         attrs = sensor.extra_state_attributes
 
-        self.assertEqual(sensor.state, 2)
+        self.assertEqual(sensor.native_value, 2)
         self.assertEqual(attrs[sensor_module.ATTR_NEXT_UP], "16:09")
         self.assertEqual(attrs[sensor_module.ATTR_TRACKING_SOURCE], "gtfs_rt")
         self.assertEqual(attrs[sensor_module.ATTR_NEXT_TRACKING_SOURCE], "gtfs_rt")
@@ -448,6 +448,65 @@ class SensorUpdateTests(unittest.TestCase):
 
         self.assertGreaterEqual(retry_after, dt.timedelta(seconds=90))
         self.assertLessEqual(retry_after, dt.timedelta(seconds=120))
+
+    def test_retry_after_is_clamped(self):
+        for value in ("999999999999999999999", "86400"):
+            class FakeResponse:
+                headers = {"Retry-After": value}
+
+            retry_after = PublicTransportData._get_stop_arrivals_retry_after(FakeResponse())
+            self.assertEqual(retry_after, sensor_module.MAX_STOP_ARRIVALS_BACKOFF)
+
+        far_future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30)
+
+        class FakeDateResponse:
+            headers = {"Retry-After": format_datetime(far_future, usegmt=True)}
+
+        self.assertEqual(
+            PublicTransportData._get_stop_arrivals_retry_after(FakeDateResponse()),
+            sensor_module.MAX_STOP_ARRIVALS_BACKOFF,
+        )
+
+    def test_sensor_upcoming_departures_are_not_recorded(self):
+        self.assertIn(
+            sensor_module.ATTR_UPCOMING_DEPARTURES,
+            PublicTransportSensor._unrecorded_attributes,
+        )
+
+    def test_stop_arrivals_url_encodes_stop_id(self):
+        now = dt.datetime(2026, 4, 3, 16, 0, 0, tzinfo=dt.timezone.utc)
+        dt_mod.now = lambda: now
+        data = PublicTransportData(
+            trip_update_url="https://example.com/tripupdates.pb",
+            vehicle_position_url=None,
+            headers={"apikey": "secret"},
+            monitored_departures=[("100214", "1_12/34 ?x")],
+            static_schedule_url=None,
+            stop_arrivals_url_template="https://example.com/stop/{stop_id}.json?key=1",
+        )
+        requests_seen = []
+
+        class FakeResponse:
+            status_code = 200
+            headers = {}
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"code": 200, "data": {"entry": {"arrivalsAndDepartures": []}}}
+
+        def fake_get(url, **kwargs):
+            requests_seen.append((url, kwargs))
+            return FakeResponse()
+
+        sensor_module.requests.get = fake_get
+        data._update_stop_arrival_statuses()
+
+        self.assertEqual(
+            requests_seen[0][0], "https://example.com/stop/1_12%2F34%20%3Fx.json?key=1"
+        )
+        self.assertFalse(requests_seen[0][1]["allow_redirects"])
 
     def test_stop_arrivals_failure_falls_back_to_trip_updates(self):
         data = PublicTransportData(

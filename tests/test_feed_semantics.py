@@ -101,9 +101,9 @@ class FeedSemanticsTests(unittest.TestCase):
         self.add_trip("valid")
         self.refresh()
         sensor = SENSOR.PublicTransportSensor(self.data, "S", "R", "Example", "example")
-        self.assertEqual(sensor.state, 5)
+        self.assertEqual(sensor.native_value, 5)
         with patch.object(fixture.dt_mod, "now", return_value=self.now + dt.timedelta(minutes=6)):
-            self.assertIsNone(sensor.state)
+            self.assertIsNone(sensor.native_value)
             self.assertEqual(sensor.extra_state_attributes[SENSOR.ATTR_UPCOMING_DEPARTURES], [])
 
     def test_download_error_does_not_expose_credential_url(self):

@@ -14,6 +14,10 @@ def should_mark_entity_unavailable(
         return True
     if schedule_status is None or schedule_status.status == STATUS_LOOKUP_FAILED:
         return False
+    # Live departures prove the route/stop pair is valid even when the static
+    # schedule (possibly an old snapshot after failed refreshes) disagrees.
+    if has_realtime_departures:
+        return False
     if schedule_status.is_config_problem:
         return True
     # Some agencies publish realtime trip updates with truncated stop lists. When

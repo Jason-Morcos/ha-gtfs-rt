@@ -43,6 +43,7 @@
       "already_configured": "This trip updates URL is already configured.",
       "invalid_url": "Enter an HTTP or HTTPS URL with a hostname.",
       "invalid_headers": "Headers must be an object with string names and values.",
+      "invalid_template": "The stop arrivals template must contain a {stop_id} placeholder and no other placeholders.",
       "invalid_name": "Enter a feed name.",
       "invalid_auth": "The feed rejected the supplied credentials.",
       "invalid_feed": "The response is not a GTFS-Realtime feed.",
