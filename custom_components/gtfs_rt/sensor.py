@@ -4,6 +4,7 @@ import datetime
 from email.utils import parsedate_to_datetime
 import logging
 from enum import Enum
+from urllib.parse import quote
 
 import requests
 
@@ -38,6 +39,7 @@ from .const import (
 )
 from .feed import FeedFetchError, VehicleIndex, fetch_feed
 from .health import STATUS_SERVICE_EXPECTED, StaticScheduleValidator
+from .net import get_with_safe_redirects
 from .realtime import (
     TRACKING_SOURCE_GTFS_RT,
     StopDetails,
@@ -71,6 +73,8 @@ ATTR_TRACKING_SOURCE = "Tracking source"
 MIN_TIME_BETWEEN_UPDATES = datetime.timedelta(seconds=60)
 MIN_TRANSIT_APP_REFRESH_INTERVAL = datetime.timedelta(seconds=60)
 DEFAULT_STOP_ARRIVALS_BACKOFF = datetime.timedelta(minutes=5)
+# A misbehaving or hostile Retry-After must not silence a provider for days.
+MAX_STOP_ARRIVALS_BACKOFF = datetime.timedelta(hours=1)
 MAX_UPCOMING_DEPARTURES = 10
 TRANSIT_API_MAX_DEPARTURES_PER_REQUEST = 10
 TRANSIT_API_MAX_STOP_IDS_PER_REQUEST = 100
@@ -202,6 +206,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 class PublicTransportSensor(SensorEntity):
     """Implementation of a public transport sensor."""
 
+    # The departure list changes every minute; recording it bloats the
+    # recorder database without adding history that automations can use.
+    _unrecorded_attributes = frozenset({ATTR_UPCOMING_DEPARTURES})
+
     def __init__(self, data, stop, route, name, unique_id, feed_id=None, feed_name=None, config_entry_id=None):
         self.data = data
         self._stop = stop
@@ -276,7 +284,7 @@ class PublicTransportSensor(SensorEntity):
         )
 
     @property
-    def state(self):
+    def native_value(self):
         next_buses = self._get_next_buses()
         return due_in_minutes(next_buses[0].arrival_time) if len(next_buses) > 0 else None
 
@@ -295,7 +303,7 @@ class PublicTransportSensor(SensorEntity):
         next_buses = self._get_next_buses()
         schedule_status = self._get_schedule_status()
         attrs = {
-            ATTR_DUE_IN: self.state,
+            ATTR_DUE_IN: due_in_minutes(next_buses[0].arrival_time) if next_buses else None,
             ATTR_DUE_AT: None,
             ATTR_DELAYED_BY: None,
             ATTR_OCCUPANCY: None,
@@ -500,8 +508,12 @@ class PublicTransportData:
         for stop_id in stop_ids_to_refresh:
             self._stop_arrivals_attempted.add(stop_id)
             try:
-                url = self._stop_arrivals_url_template.format(stop_id=stop_id)
-                response = requests.get(url, headers=self._headers, timeout=REQUEST_TIMEOUT)
+                url = self._stop_arrivals_url_template.format(
+                    stop_id=quote(str(stop_id), safe=":")
+                )
+                response = get_with_safe_redirects(
+                    requests.get, url, headers=self._headers, timeout=REQUEST_TIMEOUT
+                )
                 if response.status_code == 429:
                     retry_after = self._get_stop_arrivals_retry_after(response)
                     self._stop_arrivals_backoff_until = now + retry_after
@@ -588,7 +600,8 @@ class PublicTransportData:
         error = None
         for stop_id_batch in self._chunked(global_stop_ids, TRANSIT_API_MAX_STOP_IDS_PER_REQUEST):
             try:
-                response = requests.get(
+                response = get_with_safe_redirects(
+                    requests.get,
                     TRANSIT_API_STOP_DEPARTURES_URL,
                     params={
                         "global_stop_ids": ",".join(stop_id_batch),
@@ -720,7 +733,9 @@ class PublicTransportData:
             except ValueError:
                 seconds = None
             if seconds is not None and seconds > 0:
-                return datetime.timedelta(seconds=seconds)
+                return datetime.timedelta(
+                    seconds=min(seconds, MAX_STOP_ARRIVALS_BACKOFF.total_seconds())
+                )
             try:
                 retry_at = parsedate_to_datetime(retry_after)
                 if retry_at.tzinfo is None:
@@ -731,7 +746,9 @@ class PublicTransportData:
             except (TypeError, ValueError):
                 seconds = None
             if seconds is not None and seconds > 0:
-                return datetime.timedelta(seconds=seconds)
+                return datetime.timedelta(
+                    seconds=min(seconds, MAX_STOP_ARRIVALS_BACKOFF.total_seconds())
+                )
         return DEFAULT_STOP_ARRIVALS_BACKOFF
 
     @staticmethod

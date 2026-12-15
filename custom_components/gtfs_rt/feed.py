@@ -10,6 +10,7 @@ from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
 
 from .const import REQUEST_TIMEOUT
+from .net import get_with_safe_redirects
 from .realtime import valid_position
 
 ACCEPT = "application/x-protobuf, application/octet-stream;q=0.9, */*;q=0.8"
@@ -34,7 +35,9 @@ def fetch_feed(url, headers):
         request_headers["Accept"] = ACCEPT
     response = None
     try:
-        response = requests.get(url, headers=request_headers, timeout=REQUEST_TIMEOUT)
+        response = get_with_safe_redirects(
+            requests.get, url, headers=request_headers, timeout=REQUEST_TIMEOUT
+        )
         response.raise_for_status()
     except Exception as err:
         status = getattr(response, "status_code", None)

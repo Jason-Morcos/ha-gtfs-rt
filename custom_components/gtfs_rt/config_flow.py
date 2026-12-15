@@ -30,6 +30,16 @@ _FEED_FIELDS = (
 )
 
 
+def valid_stop_arrivals_template(template):
+    """Require exactly the ``{stop_id}`` field so formatting cannot fail later."""
+    try:
+        first = template.format(stop_id="0")
+        second = template.format(stop_id="1")
+    except (IndexError, KeyError, ValueError, AttributeError):
+        return False
+    return first != second
+
+
 def _strip_input(values):
     """Normalize user-entered text without rewriting stored entry identities."""
     return {
@@ -139,6 +149,9 @@ async def _validate_feed(hass, data):
             valid = False
         if not valid:
             errors[key] = "invalid_url"
+    template = data.get("stop_arrivals_url_template")
+    if template and "stop_arrivals_url_template" not in errors and not valid_stop_arrivals_template(template):
+        errors["stop_arrivals_url_template"] = "invalid_template"
     headers = data.get("headers", {})
     if not isinstance(headers, dict) or any(
         not isinstance(key, str) or not isinstance(value, str)

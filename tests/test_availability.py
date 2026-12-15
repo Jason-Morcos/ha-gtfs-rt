@@ -8,20 +8,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 sys.modules.setdefault("requests", types.SimpleNamespace(get=None))
 
+PACKAGE = types.ModuleType("custom_components.gtfs_rt")
+PACKAGE.__path__ = [str(ROOT / "custom_components" / "gtfs_rt")]
+sys.modules.setdefault("custom_components", types.ModuleType("custom_components"))
+sys.modules["custom_components.gtfs_rt"] = PACKAGE
+
 HEALTH_SPEC = importlib.util.spec_from_file_location(
-    "gtfs_rt_health",
+    "custom_components.gtfs_rt.health",
     ROOT / "custom_components" / "gtfs_rt" / "health.py",
 )
 HEALTH = importlib.util.module_from_spec(HEALTH_SPEC)
 assert HEALTH_SPEC and HEALTH_SPEC.loader
 sys.modules[HEALTH_SPEC.name] = HEALTH
 HEALTH_SPEC.loader.exec_module(HEALTH)
-
-PACKAGE = types.ModuleType("custom_components.gtfs_rt")
-PACKAGE.__path__ = [str(ROOT / "custom_components" / "gtfs_rt")]
-sys.modules.setdefault("custom_components", types.ModuleType("custom_components"))
-sys.modules["custom_components.gtfs_rt"] = PACKAGE
-sys.modules["custom_components.gtfs_rt.health"] = HEALTH
 
 AVAILABILITY_SPEC = importlib.util.spec_from_file_location(
     "custom_components.gtfs_rt.availability",

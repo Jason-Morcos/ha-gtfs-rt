@@ -153,5 +153,24 @@ class ConfigFlowImportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.reloaded, ["entry-1"])
 
 
+class StopArrivalsTemplateValidationTests(unittest.TestCase):
+    def test_accepts_single_stop_id_placeholder(self):
+        self.assertTrue(
+            MODULE.valid_stop_arrivals_template("https://example.com/{stop_id}.json?key=abc")
+        )
+
+    def test_rejects_invalid_templates(self):
+        for template in (
+            "https://example.com/stop.json",
+            "https://example.com/{stop}.json",
+            "https://example.com/{0}.json",
+            "https://example.com/{stop_id.attr}.json",
+            "https://example.com/{stop_id.json",
+            "https://example.com/{}.json",
+        ):
+            with self.subTest(template=template):
+                self.assertFalse(MODULE.valid_stop_arrivals_template(template))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,9 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from .const import REQUEST_TIMEOUT
+from .net import get_with_safe_redirects
+
 _LOGGER = logging.getLogger(__name__)
 
 FAILED_SCHEDULE_RETRY = dt.timedelta(minutes=5)
@@ -298,14 +301,29 @@ class StaticScheduleValidator:
             return
 
         if self._load_error and self._last_attempt and now - self._last_attempt < FAILED_SCHEDULE_RETRY:
+            if self._last_refresh is not None:
+                return  # Keep serving the last complete snapshot.
             raise RuntimeError("Static schedule retry pending")
         self._last_attempt = now
         try:
-            response = requests.get(self._schedule_url, headers=self._headers, timeout=30)
+            response = get_with_safe_redirects(
+                requests.get,
+                self._schedule_url,
+                headers=self._headers,
+                timeout=REQUEST_TIMEOUT,
+            )
             response.raise_for_status()
             self._load_schedule_from_bytes(response.content)
         except Exception as err:
             self._load_error = type(err).__name__
+            if self._last_refresh is not None:
+                # A transient refresh failure must not discard a valid schedule:
+                # GTFS feeds change rarely, so stale data beats no validation.
+                _LOGGER.warning(
+                    "Unable to refresh static GTFS schedule (%s); keeping the previous snapshot",
+                    self._load_error,
+                )
+                return
             _LOGGER.warning("Unable to validate static GTFS schedule (%s)", self._load_error)
             raise
         self._last_refresh = now
