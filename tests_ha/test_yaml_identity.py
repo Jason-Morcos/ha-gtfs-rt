@@ -80,3 +80,24 @@ async def test_namespaced_feed_is_not_rewritten(hass):
     assert feed["feed_id"] == normalize_feed_config(
         raw_feed(headers={"apikey": "new"}, entity_namespace="mine")
     )["feed_id"]
+
+
+async def test_adopted_identity_survives_adding_a_namespaced_feed_for_same_url(hass):
+    # After an earlier adoption, the entry stores the new settings under its
+    # original ID; a later namespaced feed for the same URL must not undo it.
+    original_id = normalize_feed_config(raw_feed())["feed_id"]
+    current = normalize_feed_config(
+        raw_feed(headers={"apikey": "new"}, static_schedule_url="https://example.org/gtfs.zip")
+    )
+    add_entry(hass, {**current, "feed_id": original_id})
+
+    feeds = _normalize_yaml_feeds(
+        hass,
+        [
+            raw_feed(headers={"apikey": "new"}, static_schedule_url="https://example.org/gtfs.zip"),
+            raw_feed(entity_namespace="second"),
+        ],
+    )
+
+    assert feeds[0]["feed_id"] == original_id
+    assert feeds[1]["feed_id"] == "second"

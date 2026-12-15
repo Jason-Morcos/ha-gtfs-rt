@@ -18,6 +18,9 @@ from .net import get_with_safe_redirects
 _LOGGER = logging.getLogger(__name__)
 
 FAILED_SCHEDULE_RETRY = dt.timedelta(minutes=5)
+# How long past its refresh interval an old snapshot may stand in for a
+# schedule that can no longer be downloaded before lookups report failure.
+STALE_SCHEDULE_GRACE = dt.timedelta(days=7)
 
 DEFAULT_SCHEDULE_REFRESH = dt.timedelta(hours=12)
 DEFAULT_ACTIVE_WINDOW_BEFORE = dt.timedelta(minutes=30)
@@ -296,12 +299,18 @@ class StaticScheduleValidator:
         """Return a human-friendly route label when the static feed provides one."""
         return self._route_labels.get(route_id)
 
+    def _can_serve_stale(self, now: dt.datetime) -> bool:
+        return (
+            self._last_refresh is not None
+            and now - self._last_refresh < self._refresh_interval + STALE_SCHEDULE_GRACE
+        )
+
     def _ensure_loaded(self, now: dt.datetime) -> None:
         if self._last_refresh and now - self._last_refresh < self._refresh_interval:
             return
 
         if self._load_error and self._last_attempt and now - self._last_attempt < FAILED_SCHEDULE_RETRY:
-            if self._last_refresh is not None:
+            if self._can_serve_stale(now):
                 return  # Keep serving the last complete snapshot.
             raise RuntimeError("Static schedule retry pending")
         self._last_attempt = now
@@ -316,7 +325,7 @@ class StaticScheduleValidator:
             self._load_schedule_from_bytes(response.content)
         except Exception as err:
             self._load_error = type(err).__name__
-            if self._last_refresh is not None:
+            if self._can_serve_stale(now):
                 # A transient refresh failure must not discard a valid schedule:
                 # GTFS feeds change rarely, so stale data beats no validation.
                 _LOGGER.warning(

@@ -112,5 +112,36 @@ class SafeRedirectTests(unittest.TestCase):
         self.assertEqual(len(get.calls), 1)
 
 
+    def test_backslash_host_confusion_drops_credentials(self):
+        for location in (
+            "https://evil.example\\@api.example.com/x",
+            "//evil.example\\@api.example.com/x",
+        ):
+            with self.subTest(location=location):
+                get = RecordingGet([FakeResponse(302, location), FakeResponse()])
+                NET.get_with_safe_redirects(
+                    get, "https://api.example.com/feed", headers={"apikey": "k"}
+                )
+                self.assertEqual(get.calls[1][1]["headers"], {})
+
+    def test_same_origin_cookies_are_replayed_and_dropped_cross_origin(self):
+        first = FakeResponse(302, "/step")
+        first.cookies = {"route": "a"}
+        second = FakeResponse(302, "https://cdn.example.net/feed")
+        second.cookies = {"other": "b"}
+        get = RecordingGet([first, second, FakeResponse()])
+
+        NET.get_with_safe_redirects(get, "https://api.example.com/feed", headers={})
+
+        self.assertNotIn("cookies", get.calls[0][1])
+        self.assertEqual(get.calls[1][1]["cookies"], {"route": "a"})
+        self.assertNotIn("cookies", get.calls[2][1])
+
+    def test_utf8_location_is_decoded_like_requests(self):
+        location = "/m\u00e9tro".encode("utf8").decode("latin1")
+        get = RecordingGet([FakeResponse(302, location), FakeResponse()])
+        NET.get_with_safe_redirects(get, "https://api.example.com/feed")
+        self.assertEqual(get.calls[1][0], "https://api.example.com/m\u00e9tro")
+
 if __name__ == "__main__":
     unittest.main()

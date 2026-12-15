@@ -173,5 +173,21 @@ class StaticScheduleValidatorTests(unittest.TestCase):
         self.assertEqual(status.status, HEALTH.STATUS_LOOKUP_FAILED)
 
 
+    def test_snapshot_older_than_grace_reports_lookup_failure(self):
+        now = dt.datetime(2026, 4, 3, 14, 0, tzinfo=dt.timezone.utc)
+        self.validator._refresh_interval = dt.timedelta(days=1)
+        self.validator._last_refresh = now - dt.timedelta(days=1) - HEALTH.STALE_SCHEDULE_GRACE
+
+        def failing_get(url, **kwargs):
+            raise OSError("network down")
+
+        original = HEALTH.requests
+        HEALTH.requests = types.SimpleNamespace(get=failing_get)
+        try:
+            status = self.validator.get_status("100214", "23895", now)
+        finally:
+            HEALTH.requests = original
+        self.assertEqual(status.status, HEALTH.STATUS_LOOKUP_FAILED)
+
 if __name__ == "__main__":
     unittest.main()

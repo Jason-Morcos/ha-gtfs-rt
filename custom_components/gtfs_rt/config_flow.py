@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import copy
+from string import Formatter
 import hashlib
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -31,13 +32,19 @@ _FEED_FIELDS = (
 
 
 def valid_stop_arrivals_template(template):
-    """Require exactly the ``{stop_id}`` field so formatting cannot fail later."""
+    """Require plain ``{stop_id}`` fields in the request so formatting is safe."""
     try:
-        first = template.format(stop_id="0")
-        second = template.format(stop_id="1")
-    except (IndexError, KeyError, ValueError, AttributeError):
+        fields = [
+            (field, spec, conversion)
+            for _literal, field, spec, conversion in Formatter().parse(template)
+            if field is not None
+        ]
+    except ValueError:
         return False
-    return first != second
+    if not fields or any(field != "stop_id" or spec or conversion for field, spec, conversion in fields):
+        return False
+    # A placeholder only in the fragment never reaches the server.
+    return "{stop_id}" in template.split("#", 1)[0]
 
 
 def _strip_input(values):

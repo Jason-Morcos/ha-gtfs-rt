@@ -88,5 +88,25 @@ class AvailabilityTests(unittest.TestCase):
         )
 
 
+    def test_realtime_departures_override_schedule_config_problem(self):
+        schedule_status = ScheduleStatus(
+            status=STATUS_INVALID_STOP,
+            route_exists=True,
+            stop_exists=False,
+            route_serves_stop=False,
+            service_today=False,
+            service_expected_now=False,
+            next_scheduled_departure=None,
+            problem_reason="stop missing from an old snapshot",
+        )
+
+        self.assertFalse(
+            should_mark_entity_unavailable(
+                last_trip_update_error=None,
+                schedule_status=schedule_status,
+                has_realtime_departures=True,
+            )
+        )
+
 if __name__ == "__main__":
     unittest.main()

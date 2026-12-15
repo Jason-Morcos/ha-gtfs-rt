@@ -57,6 +57,8 @@ feed.InvalidFeedError = type("InvalidFeedError", (Exception,), {})
 feed.fetch_feed = lambda *args: None
 sys.modules[feed.__name__] = feed
 
+_STUBBED = ("custom_components.gtfs_rt", "custom_components.gtfs_rt.config", "custom_components.gtfs_rt.const")
+_ORIGINAL_MODULES = {name: sys.modules.get(name) for name in _STUBBED}
 package = types.ModuleType("custom_components.gtfs_rt")
 package.__path__ = [str(PACKAGE_ROOT)]
 sys.modules.setdefault("custom_components", types.ModuleType("custom_components"))
@@ -80,6 +82,11 @@ assert SPEC and SPEC.loader
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 sys.modules.pop("custom_components.gtfs_rt.feed", None)
+for _name, _module in _ORIGINAL_MODULES.items():
+    if _module is None:
+        sys.modules.pop(_name, None)
+    else:
+        sys.modules[_name] = _module
 
 
 class FakeConfigEntriesManager:
@@ -171,6 +178,21 @@ class StopArrivalsTemplateValidationTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assertFalse(MODULE.valid_stop_arrivals_template(template))
 
+
+    def test_rejects_indexing_formatting_and_fragment_only_templates(self):
+        for template in (
+            "https://example.com/{stop_id[0]}.json",
+            "https://example.com/{stop_id[abc]}.json",
+            "https://example.com/{stop_id:.1}.json",
+            "https://example.com/{stop_id!r}.json",
+            "https://example.com/stop.json#{stop_id}",
+            "https://example.com/{stop_id}/{other}",
+        ):
+            with self.subTest(template=template):
+                self.assertFalse(MODULE.valid_stop_arrivals_template(template))
+
+    def test_accepts_repeated_placeholder(self):
+        self.assertTrue(MODULE.valid_stop_arrivals_template("https://e.com/{stop_id}?s={stop_id}"))
 
 if __name__ == "__main__":
     unittest.main()

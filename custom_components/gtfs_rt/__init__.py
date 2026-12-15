@@ -9,7 +9,12 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import Platform
 
-from .config import FEED_CONFIG_SCHEMA, can_remove_route_device, normalize_feed_config
+from .config import (
+    FEED_CONFIG_SCHEMA,
+    can_remove_route_device,
+    derive_feed_id,
+    normalize_feed_config,
+)
 from .const import CONF_ENTITY_NAMESPACE, CONF_FEED_ID, CONF_TRIP_UPDATE_URL, DOMAIN
 
 PLATFORMS = [Platform.SENSOR]
@@ -52,38 +57,60 @@ def _normalize_yaml_feeds(hass, raw_feeds):
     Without ``entity_namespace`` the feed ID hashes every URL and header, so
     rotating an API key or adding ``static_schedule_url`` would otherwise
     create a second entry with duplicate entities and orphan the original,
-    which keeps polling with stale settings. Reuse the old identity only when
-    the match is unambiguous: one YAML feed for the trip-update URL and one
-    unclaimed, derived, YAML-owned entry for that URL.
+    which keeps polling with stale settings. An entry whose stored settings
+    already match keeps its ID (it may have adopted an older ID earlier).
+    Otherwise reuse an old identity only when the match is unambiguous: one
+    unnamespaced YAML feed for the trip-update URL and one unclaimed,
+    unnamespaced, YAML-owned entry for that URL.
     """
     raw_feeds = [dict(raw_feed) for raw_feed in raw_feeds]
     normalized = [normalize_feed_config(raw_feed) for raw_feed in raw_feeds]
-    entries = hass.config_entries.async_entries(DOMAIN)
-    existing_ids = {entry.data.get(CONF_FEED_ID) for entry in entries}
+    entries = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.source == SOURCE_IMPORT
+        and entry.data.get(CONF_FEED_ID)
+        and not entry.data.get(CONF_ENTITY_NAMESPACE)
+    ]
+    existing_ids = {
+        entry.data.get(CONF_FEED_ID) for entry in hass.config_entries.async_entries(DOMAIN)
+    }
     configured_ids = {feed[CONF_FEED_ID] for feed in normalized}
-    url_counts = Counter(feed[CONF_TRIP_UPDATE_URL] for feed in normalized)
+    unnamespaced = [
+        not raw_feed.get(CONF_ENTITY_NAMESPACE) and not raw_feed.get(CONF_FEED_ID)
+        for raw_feed in raw_feeds
+    ]
+    url_counts = Counter(
+        feed[CONF_TRIP_UPDATE_URL]
+        for feed, derived in zip(normalized, unnamespaced)
+        if derived
+    )
+    claimed = set()
 
     for index, (raw_feed, feed) in enumerate(zip(raw_feeds, normalized)):
-        url = feed[CONF_TRIP_UPDATE_URL]
-        if (
-            raw_feed.get(CONF_ENTITY_NAMESPACE)
-            or feed[CONF_FEED_ID] in existing_ids
-            or url_counts[url] != 1
-        ):
+        if not unnamespaced[index] or feed[CONF_FEED_ID] in existing_ids:
             continue
-        candidates = [
+        unclaimed = [
             entry
             for entry in entries
-            if entry.source == SOURCE_IMPORT
-            and entry.data.get(CONF_TRIP_UPDATE_URL) == url
-            and not entry.data.get(CONF_ENTITY_NAMESPACE)
-            and entry.data.get(CONF_FEED_ID)
-            and entry.data.get(CONF_FEED_ID) not in configured_ids
+            if entry.data[CONF_FEED_ID] not in configured_ids
+            and entry.data[CONF_FEED_ID] not in claimed
         ]
+        candidates = [
+            entry
+            for entry in unclaimed
+            if derive_feed_id(entry.data) == feed[CONF_FEED_ID]
+        ]
+        if not candidates and url_counts[feed[CONF_TRIP_UPDATE_URL]] == 1:
+            candidates = [
+                entry
+                for entry in unclaimed
+                if entry.data.get(CONF_TRIP_UPDATE_URL) == feed[CONF_TRIP_UPDATE_URL]
+            ]
         if len(candidates) == 1:
-            normalized[index] = normalize_feed_config(
-                {**raw_feed, CONF_FEED_ID: candidates[0].data[CONF_FEED_ID]}
-            )
+            feed_id = candidates[0].data[CONF_FEED_ID]
+            claimed.add(feed_id)
+            normalized[index] = normalize_feed_config({**raw_feed, CONF_FEED_ID: feed_id})
     return normalized
 
 
