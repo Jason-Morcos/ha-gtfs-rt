@@ -221,15 +221,25 @@ python -m unittest discover -s tests
 
 These tests validate parsing, configuration, and sensor behavior; they do not establish that a particular live provider or physical display is healthy.
 
-Real Home Assistant tests run in a separate environment because the standalone
-suite intentionally stubs Home Assistant modules:
+Run the real Home Assistant tests separately from the standalone stubs.
+List the selected versions, then use a fresh virtual environment with the
+Python minor shown for the desired row. Set `CORE` to its exact Core version.
 
 ```sh
-python -m pip install -r requirements_test_ha.txt
+python scripts/ha_tests.py matrix
+python scripts/ha_tests.py install "$CORE"
 python -m pytest -q tests_ha --asyncio-mode=auto
 ```
 
-CI runs these native lifecycle tests on the minimum supported Home Assistant
-2025.6 and the current pinned test release, alongside the standalone regressions.
+CI tests the minimum in `hacs.json` and the newest stable patch with a matching
+test plugin in each of the three most recent testable release months above
+that minimum. If fewer than three months have newer stable Core releases, CI
+requires one matching pair per available month. Missing plugins cannot reduce
+the required count or bring older versions back into coverage. Discovery
+reports releases awaiting a plugin and excludes prereleases and yanked files.
+The installer uses Core's Bluetooth and USB requirements because the test
+plugin loads those fixtures even for transit tests. The aggregate **Test** check
+requires discovery, standalone tests and all selected versions to pass.
+
 The [upstream v1.0.0 review](docs/upstream-v1-review.md) records the adopted changes
 and the fork contracts retained from the comparison.
