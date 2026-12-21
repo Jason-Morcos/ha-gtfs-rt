@@ -1,3 +1,2 @@
-# Keep this pin current so new Home Assistant APIs are exercised in CI.
-pytest-homeassistant-custom-component==0.13.373
+# scripts/ha_tests.py adds the selected Core, test plugin and transport dependencies.
 gtfs-realtime-bindings==2.2.0

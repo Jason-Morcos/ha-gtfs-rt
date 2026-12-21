@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 from google.transit import gtfs_realtime_pb2 as pb
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests_ha.compat import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType

@@ -12,11 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   standalone:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -26,27 +27,49 @@ jobs:
       - run: pip install gtfs-realtime-bindings==2.2.0 requests voluptuous
       - run: python -m unittest discover -s tests
 
-  home-assistant:
+  environments:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: discover
+        run: |
+          matrix=$(python3 scripts/ha_tests.py matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  home-assistant:
+    name: Test HA ${{ matrix.core }}
+    needs: environments
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: minimum
-            python: "3.13"
-            install: >-
-              pytest-homeassistant-custom-component==0.13.251
-              gtfs-realtime-bindings==2.2.0
-              "pycares<5"
-              -c https://raw.githubusercontent.com/home-assistant/core/2025.6.0/homeassistant/package_constraints.txt
-          - name: current
-            python: "3.14"
-            install: -r requirements_test_ha.txt
-    name: Home Assistant (${{ matrix.name }})
+      matrix: ${{ fromJSON(needs.environments.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install ${{ matrix.install }}
+          cache: pip
+          cache-dependency-path: requirements_test_ha.txt
+      - name: Install test dependencies
+        env:
+          CORE: ${{ matrix.core }}
+        run: python scripts/ha_tests.py install "$CORE"
       - run: python -m pytest -q tests_ha --asyncio-mode=auto
+
+  test-status:
+    name: Test
+    if: always()
+    needs: [standalone, environments, home-assistant]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Require discovery, standalone tests and every Core row
+        env:
+          STANDALONE: ${{ needs.standalone.result }}
+          DISCOVERY: ${{ needs.environments.result }}
+          TESTS: ${{ needs.home-assistant.result }}
+        run: test "$STANDALONE" = success && test "$DISCOVERY" = success && test "$TESTS" = success
