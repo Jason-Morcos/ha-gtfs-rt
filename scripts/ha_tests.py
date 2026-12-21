@@ -46,17 +46,23 @@ def published(package):
     return {
         version
         for version, files in metadata(package)["releases"].items()
-        if CORE_VERSION.fullmatch(version) and any(not file["yanked"] for file in files)
+        if any(not file["yanked"] for file in files)
     }
 
 
 def matrix():
     """Keep the minimum and three recent months with matching test plugins."""
     minimum = json.loads((ROOT / "hacs.json").read_text())["homeassistant"]
-    cores = published("homeassistant")
-    plugins = published("pytest-homeassistant") | LEGACY.keys()
+    cores = {v for v in published("homeassistant") if CORE_VERSION.fullmatch(v)}
+    # Match the installer: legacy rows always use their exact custom plugin,
+    # even if an official plugin is later backfilled for the same Core.
+    plugins = published("pytest-homeassistant") - LEGACY.keys()
+    legacy = published("pytest-homeassistant-custom-component")
+    plugins.update(core for core, pin in LEGACY.items() if pin in legacy)
     if minimum not in cores or minimum not in plugins:
         raise ValueError(f"No published Core and test plugin for minimum {minimum}")
+    # The minimum has its own job and cannot replace a missing recent month.
+    cores.remove(minimum)
     months = {}
     for core in sorted(
         cores, key=lambda v: tuple(map(int, v.split("."))), reverse=True
@@ -70,7 +76,7 @@ def matrix():
     if len(months) != 3:
         raise ValueError("Need three stable Core months with matching plugins")
     rows = []
-    for core in dict.fromkeys([*months.values(), minimum]):
+    for core in [*months.values(), minimum]:
         required = metadata(f"homeassistant/{core}")["info"]["requires_python"]
         match = re.search(r"(?:^|,)\s*>=\s*(3\.\d+)", required)
         if not match:
