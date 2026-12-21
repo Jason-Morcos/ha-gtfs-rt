@@ -50,8 +50,12 @@ def published(package):
     }
 
 
+def version_key(version):
+    return tuple(map(int, version.split(".")))
+
+
 def matrix():
-    """Keep the minimum and three recent months with matching test plugins."""
+    """Keep the minimum and up to three newer months with matching plugins."""
     minimum = json.loads((ROOT / "hacs.json").read_text())["homeassistant"]
     cores = {v for v in published("homeassistant") if CORE_VERSION.fullmatch(v)}
     # Match the installer: legacy rows always use their exact custom plugin,
@@ -61,20 +65,22 @@ def matrix():
     plugins.update(core for core, pin in LEGACY.items() if pin in legacy)
     if minimum not in cores or minimum not in plugins:
         raise ValueError(f"No published Core and test plugin for minimum {minimum}")
-    # The minimum has its own job and cannot replace a missing recent month.
-    cores.remove(minimum)
+    # A raised floor may leave fewer than three newer release months.
+    # Count Core months before filtering plugins so outages can't shrink coverage.
+    newer = [v for v in cores if version_key(v) > version_key(minimum)]
+    required_months = min(3, len({v.rsplit(".", 1)[0] for v in newer}))
     months = {}
-    for core in sorted(
-        cores, key=lambda v: tuple(map(int, v.split("."))), reverse=True
-    ):
+    for core in sorted(newer, key=version_key, reverse=True):
         if core not in plugins:
             print(f"Core {core} awaits a matching test plugin", file=sys.stderr)
             continue
         months.setdefault(core.rsplit(".", 1)[0], core)
-        if len(months) == 3:
+        if len(months) == required_months:
             break
-    if len(months) != 3:
-        raise ValueError("Need three stable Core months with matching plugins")
+    if len(months) != required_months:
+        raise ValueError(
+            f"Need {required_months} stable Core months with matching plugins"
+        )
     rows = []
     for core in [*months.values(), minimum]:
         required = metadata(f"homeassistant/{core}")["info"]["requires_python"]

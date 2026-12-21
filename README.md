@@ -232,7 +232,10 @@ python -m pytest -q tests_ha --asyncio-mode=auto
 ```
 
 CI tests the minimum in `hacs.json` and the newest stable patch with a matching
-test plugin in each of the three most recent testable release months. Discovery
+test plugin in each of the three most recent testable release months above
+that minimum. If fewer than three months have newer stable Core releases, CI
+requires one matching pair per available month. Missing plugins cannot reduce
+the required count or bring older versions back into coverage. Discovery
 reports releases awaiting a plugin and excludes prereleases and yanked files.
 The installer uses Core's Bluetooth and USB requirements because the test
 plugin loads those fixtures even for transit tests. The aggregate **Test** check

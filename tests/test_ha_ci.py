@@ -38,7 +38,7 @@ class TestEnvironment(unittest.TestCase):
                 rows, [{"core": v, "python": "3.15"} for v in [*recent, minimum]]
             )
             plugins.clear()
-            with self.assertRaisesRegex(ValueError, "three stable"):
+            with self.assertRaisesRegex(ValueError, "3 stable"):
                 ha_tests.matrix()
 
     def test_yanked_legacy_plugins_cannot_supply_recent_or_minimum_rows(self):
@@ -62,11 +62,46 @@ class TestEnvironment(unittest.TestCase):
                 ["2026.12.3", "2026.11.3", "2026.9.4", "2025.6.0"],
             )
             del releases["2026.9.4"]
-            with self.assertRaisesRegex(ValueError, "three stable"):
+            with self.assertRaisesRegex(ValueError, "3 stable"):
                 ha_tests.matrix()
             legacy["0.13.251"] = yanked
             with self.assertRaisesRegex(ValueError, "minimum"):
                 ha_tests.matrix()
+
+    def test_raised_minimum_excludes_older_releases_even_with_matching_plugins(self):
+        available = [{"yanked": False}]
+        releases = dict.fromkeys(
+            [
+                "2025.6.0",
+                "2026.9.4",
+                "2026.10.4",
+                "2026.11.2",
+                "2026.11.3",
+                "2026.12.3",
+            ],
+            available,
+        )
+
+        def metadata(package):
+            if package == "pytest-homeassistant-custom-component":
+                return {"releases": dict.fromkeys(ha_tests.LEGACY.values(), available)}
+            if "/" not in package:
+                return {"releases": releases}
+            return {"info": {"requires_python": ">=3.14"}}
+
+        with patch.object(ha_tests, "metadata", metadata):
+            for minimum, expected in [
+                ("2026.11.3", ["2026.12.3", "2026.11.3"]),
+                ("2026.12.3", ["2026.12.3"]),
+            ]:
+                with patch.object(
+                    Path,
+                    "read_text",
+                    return_value=json.dumps({"homeassistant": minimum}),
+                ):
+                    self.assertEqual(
+                        [row["core"] for row in ha_tests.matrix()["include"]], expected
+                    )
 
     @patch("scripts.ha_tests.time.sleep")
     @patch("scripts.ha_tests.urlopen")
