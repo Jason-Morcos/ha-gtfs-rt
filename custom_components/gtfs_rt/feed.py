@@ -174,8 +174,7 @@ class VehicleIndex(dict):
         # When it leaves out which run it is on, an exact report of this run is
         # better evidence, and it cannot be told apart between several runs.
         agreeing = {
-            item for item in named
-            if all(not wanted or wanted == seen for wanted, seen in zip(key, item[0]))
+            item for item in named if _agrees(key, item[0])
         }
         if agreeing or (any(key[1:]) and key in self._by_trip):
             named = agreeing
@@ -208,10 +207,14 @@ class VehicleIndex(dict):
         """
         key = trip_key(trip)
         fitting = [
-            value for observed_key, value in self._by_trip_id.get(trip.trip_id, ())
-            if not _conflicts(key, observed_key)
+            report for report in self._by_trip_id.get(trip.trip_id, ())
+            if not _conflicts(key, report[0])
         ]
-        return bool(fitting) and all(value.vehicle_id != vehicle_id for value in fitting)
+        # Reports that leave out the run count only when none identifies it.
+        fitting = [report for report in fitting if _agrees(key, report[0])] or fitting
+        return bool(fitting) and all(
+            value.vehicle_id != vehicle_id for _, value in fitting
+        )
 
     def _is_ambiguous(self, trip_id, observed_key):
         """Return whether a report could belong to several known runs of a trip.
@@ -227,6 +230,14 @@ class VehicleIndex(dict):
             len({instance[index] for instance in compatible if instance[index]}) > 1
             for index in (1, 2)
         )
+
+
+def _agrees(expected_key, observed_key):
+    """Return whether a report has everything that is known about the trip's run."""
+    return all(
+        not expected or expected == observed
+        for expected, observed in zip(expected_key, observed_key)
+    )
 
 
 def _conflicts(expected_key, observed_key):

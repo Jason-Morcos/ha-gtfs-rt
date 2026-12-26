@@ -349,10 +349,16 @@ def _is_trip(selector: AlertSelector, reports, check_route: bool) -> bool:
         same_id(selector.trip_id, report.trip_id) for report in reports
     ):
         return False
-    # A trip ID already implies the route, which providers may name differently.
-    if check_route and selector.route_id and not selector.trip_id:
-        if not any(
-            same_id(selector.route_id, report.route_id) for report in reports
+    # The same trip ID implies the route, which providers may name differently. One
+    # that only matches without its prefix could be another agency's trip.
+    if (
+        check_route
+        and selector.route_id
+        and not any(selector.trip_id == report.trip_id for report in reports)
+    ):
+        routes = {report.route_id for report in reports if report.route_id}
+        if (routes or not selector.trip_id) and not any(
+            same_id(selector.route_id, route) for route in routes
         ):
             return False
     for wanted, field in (

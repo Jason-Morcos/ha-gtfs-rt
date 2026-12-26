@@ -143,6 +143,13 @@ class AlertMatchingTests(unittest.TestCase):
         run = {"route_id": "R", "start_date": "20260403"}
         self.assert_match(True, {"trip": run}, [mapped], route="R")
 
+    def test_prefixed_trip_on_another_route_does_not_match(self):
+        alert = {"trip": {"trip_id": "t", "route_id": "R"}}
+        self.assert_match(False, alert, [departure("2_Q", "2_t")])
+        self.assert_match(True, alert, [departure("2_R", "2_t")])
+        self.assert_match(True, alert, [departure("provider:7", "t")])
+        self.assert_match(True, alert, [departure(None, "2_t")])
+
     def test_merged_report_without_a_run_does_not_hide_a_conflict(self):
         known, unknown = departure(trip_start_time="08:10:00"), departure()
         merged = departure(_reports=(known, unknown))

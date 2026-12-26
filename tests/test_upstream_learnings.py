@@ -265,6 +265,16 @@ class UpstreamFeedTests(unittest.TestCase):
         detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
         self.assertEqual(detail.position.latitude, 1)
 
+    def test_disputed_run_does_not_borrow_a_vehicle_that_omits_its_run(self):
+        self.add_trip("f", start_time="08:00:00")
+        self.add_trip("f", start_time="08:10:00").vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "a", "f", 1, start_time="08:10:00")
+        self.add_vehicle(vehicles, "b", "f", 2, start_time="08:10:00")
+        self.add_vehicle(vehicles, "named", "f", 5)
+        details = self.refresh_with_vehicles(vehicles)["R"]["S"]
+        self.assertEqual([detail.position for detail in details], [None, None])
+
     def test_vehicle_outage_does_not_break_trips_and_recovery_clears_status(self):
         self.add_trip()
         self.data._vehicle_position_url = "https://example.org/vehicles"
