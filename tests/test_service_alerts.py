@@ -680,6 +680,19 @@ class AlertMatchingTests(unittest.TestCase):
                 self.assert_match(placed < 50, selector, **context)
             self.assertEqual(place.call_count, placed)
 
+    def test_departure_from_the_other_directions_platform(self):
+        # New York's subway does this during planned work.
+        alert = {"stop_id": "P", "route_id": "R", "direction_id": 0}
+        context = {"station_id": "P", "route_directions": {"R": {1}, "Q": {1}}}
+        for direction, name, expected in ((0, "R", True), (1, "R", False), (0, "Q", False)):
+            feed = self.feed_with({"trip_id": "t", "route_id": name, "direction_id": direction})
+            for route in {"", name}:
+                self.assert_match(
+                    expected, alert, [departure(name)], route=route,
+                    removed_trips=feed, **context,
+                )
+        self.assert_match(False, alert, **context)
+
     def test_undated_original_of_a_duplicate_is_not_a_run(self):
         updates = message()
         trip = updates.entity.add(id="t").trip_update.trip

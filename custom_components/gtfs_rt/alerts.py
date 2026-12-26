@@ -277,7 +277,7 @@ def matching_alerts(
         """
         if not any(same_route(known, route) for known in routes):
             return None
-        here = route_directions.lookup(route)
+        here = directions_here(route)
         return not (directions and here and directions.isdisjoint(here))
 
     # The agency's own feed, like its schedule, has different IDs for different things.
@@ -315,6 +315,22 @@ def matching_alerts(
         # A suspended route has alerts but no departures, so also use the schedule.
         routes = {route for reports, _ in trips for route in routes_of(reports)}
         routes.update(route_directions)
+    # Trains may use another direction's platform for a while, against the schedule.
+    live_directions = [
+        (names, directions)
+        for reports, _ in trips
+        if (directions := directions_of(reports))
+        and (names := {route_id} if route_id else routes_of(reports))
+    ]
+
+    def directions_here(route: str | None) -> set[int] | None:
+        """Return the directions a route has at this stop, or None if not known."""
+        here = route_directions.lookup(route)
+        return here and here.union(*(
+            directions for names, directions in live_directions
+            if any(same_route(name, route) for name in names)
+        ))
+
     # A disruption can cancel thousands of trips. Few matter: those that an alert
     # may name, and those that show that another route comes to this stop.
     named_trips = {
@@ -373,7 +389,7 @@ def matching_alerts(
             or selector.trip_id in live_trips
         ):
             agency = None
-        directions = directions or route_directions.lookup(route)
+        directions = directions or directions_here(route)
         same_mode = _covers_mode(selector.route_type, route_types.lookup(route))
         # An alert for a whole mode has to be known to concern this route.
         if selector.route_type is not None and not selector.names_place:
