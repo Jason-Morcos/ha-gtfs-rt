@@ -88,9 +88,16 @@ class RemovedTrip:
 
 
 class RemovedTrips(list):
-    """The removed trips in a feed, with all the trip and route IDs it uses."""
+    """The removed trips in a feed, with every route and trip in it.
 
-    trip_ids = route_ids = frozenset()
+    ``trip_runs`` has the start dates and times of each trip ID. ``route_ids``
+    has an empty ID if the route of some trip is not known.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.route_ids = set()
+        self.trip_runs = IdIndex()
 
 
 def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
@@ -101,13 +108,18 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
     ``vehicles`` index supplies the route when a trip omits it.
     """
     removed = RemovedTrips()
-    trip_ids, route_ids = set(), set()
     for entity in feed.entity:
         if entity.is_deleted or not entity.HasField("trip_update"):
             continue
         trip = effective_trip(entity.trip_update)
-        trip_ids.update((trip.trip_id, entity.trip_update.trip.trip_id))
-        route_ids.add(trip.route_id)
+        for known in (trip, entity.trip_update.trip):
+            removed.trip_runs.setdefault(known.trip_id, set()).add(
+                (known.start_date, known.start_time)
+            )
+        route_id = trip.route_id
+        if not route_id and vehicles is not None:
+            route_id = vehicles.route_for(entity.trip_update)
+        removed.route_ids.add(route_id)
         stops = entity.trip_update.stop_time_update
         cancelled = trip.schedule_relationship == trip.CANCELED
         if trip.schedule_relationship == trip.DELETED:
@@ -119,9 +131,6 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
             and (cancelled or stop.schedule_relationship == stop.SKIPPED)
         )
         if cancelled or stop_ids:
-            route_id = trip.route_id
-            if not route_id and vehicles is not None:
-                route_id = vehicles.route_for(entity.trip_update)
             removed.append(
                 RemovedTrip(
                     trip.trip_id,
@@ -133,7 +142,6 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
                     trip.direction_id if trip.HasField("direction_id") else None,
                 )
             )
-    removed.trip_ids, removed.route_ids = frozenset(trip_ids), frozenset(route_ids)
     return removed
 
 
@@ -233,8 +241,8 @@ def matching_alerts(
         return not (directions and here and directions.isdisjoint(here))
 
     # The agency's own feed, like its schedule, has different IDs for different things.
-    feed_routes = getattr(removed_trips, "route_ids", frozenset())
-    feed_trips = getattr(removed_trips, "trip_ids", frozenset())
+    feed_routes = getattr(removed_trips, "route_ids", set())
+    feed_trips = getattr(removed_trips, "trip_runs", IdIndex())
 
     def same_route(left: str | None, right: str | None) -> bool:
         return route_directions.same(left, right) and (
@@ -243,7 +251,7 @@ def matching_alerts(
 
     def same_trip(left: str | None, right: str | None) -> bool:
         return stop_trips.same(left, right) and (
-            left == right or not {left, right} <= feed_trips
+            left == right or not {left, right} <= feed_trips.keys()
         )
 
     if route_id:
@@ -385,6 +393,7 @@ def matching_alerts(
                 | {report.route_id for report in trip[0] if report.route_id},
                 same_route,
                 same_trip,
+                feed_trips,
             )
             and (route_id or not is_on_another_route(selector, trip[0]))
         ]
@@ -517,11 +526,18 @@ def _place_removed(removed, stop_id, configured, serves_route, stop_trips) -> in
 
 
 def _is_trip(
-    selector: AlertSelector, reports, routes: set[str] | None, same_route, same_trip
+    selector: AlertSelector,
+    reports,
+    routes: set[str] | None,
+    same_route,
+    same_trip,
+    feed_trips: IdIndex,
 ) -> bool:
     """Compare a selector with everything the providers reported about one trip.
 
     ``routes`` are the IDs that its route is known by, or None not to compare them.
+    ``feed_trips`` has the runs in the trip updates feed, as not every provider of
+    departures names the run.
     """
     if selector.trip_id and not any(
         same_trip(selector.trip_id, report.trip_id) for report in reports
@@ -541,11 +557,16 @@ def _is_trip(
             same_route(selector.route_id, route) for route in routes
         ):
             return False
-    for wanted, field in (
+    runs = [
+        run for report in reports for run in feed_trips.lookup(report.trip_id) or ()
+    ]
+    for index, (wanted, field) in enumerate((
         (selector.trip_start_date, "trip_start_date"),
         (selector.trip_start_time, "trip_start_time"),
-    ):
+    )):
         known = {getattr(report, field) for report in reports} - {None, ""}
+        if not known and all(run[index] for run in runs):
+            known = {run[index] for run in runs}
         # A trip ID is enough when no provider names the run; without a trip
         # ID the run is all there is, so it has to be known and equal.
         if wanted and wanted not in known and (known or not selector.trip_id):

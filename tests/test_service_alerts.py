@@ -789,28 +789,78 @@ class AlertSensorTests(unittest.TestCase):
     def test_stop_arrivals_do_not_change_which_alerts_match(self):
         row = self.trips.entity[0].trip_update
         row.trip.trip_id, row.trip.route_id = "1_t", "1_R"
+        row.trip.start_date = "20260403"
         other = self.trips.entity.add(id="other").trip_update
         other.trip.trip_id, other.trip.route_id = "x", "R"
-        cancelled = self.trips.entity.add(id="cancelled").trip_update
-        cancelled.trip.trip_id, cancelled.trip.route_id = "c", "C"
-        cancelled.trip.schedule_relationship = cancelled.trip.CANCELED
-        cancelled.stop_time_update.add(stop_id="S")
-        for route, selector, expected in (
+        arrivals = {"1_R": {"S": [departure("1_R", "1_t", tracking_source="onebusaway")]}}
+        yesterday = {"trip_id": "1_t", "start_date": "20260402"}
+        cases = (
             ("1_R", {"route_id": "R"}, 0),
             ("1_R", {"route_id": "1_R"}, 1),
+            ("1_R", {"trip": yesterday}, 0),
+            ("1_R", {"trip": {**yesterday, "start_date": "20260403"}}, 1),
             ("", {"route_id": "C"}, 1),
-        ):
-            alerts = message()
-            add_alert(alerts, **selector)
-            for arrivals in (None, "https://example.org/{stop_id}"):
-                with self.subTest(route=route, selector=selector, arrivals=arrivals):
+        )
+        for has_cancellation in (False, True):
+            if has_cancellation:
+                cancelled = self.trips.entity.add(id="cancelled").trip_update
+                cancelled.trip.trip_id, cancelled.trip.route_id = "c", "C"
+                cancelled.trip.schedule_relationship = cancelled.trip.CANCELED
+                cancelled.stop_time_update.add(stop_id="S")
+            for route, selector, expected in cases:
+                alerts = message()
+                add_alert(alerts, **selector)
+                expected = expected and (route != "" or has_cancellation)
+                for template in (None, "https://example.org/{stop_id}"):
                     sensor = self.sensor()
                     sensor._route = route
-                    sensor.data._stop_arrivals_url_template = arrivals
-                    with patch.object(
-                        sensor.data, "_update_stop_arrival_statuses", return_value=None
+                    data = sensor.data
+                    data._stop_arrivals_url_template = template
+
+                    def arrive(data=data):
+                        data.info = arrivals
+
+                    with (
+                        self.subTest(
+                            route=route, sel=selector, arrivals=template, c=has_cancellation
+                        ),
+                        patch.object(
+                            data, "_update_stop_arrival_statuses", side_effect=arrive
+                        ),
                     ):
-                        self.update(sensor.data, alerts)
+                        self.update(data, alerts)
+                        attrs = sensor.extra_state_attributes
+                        self.assertEqual(len(attrs["Upcoming departures"]), 1)
+                        self.assertEqual(len(attrs["Service alerts"]), int(expected))
+
+    def test_route_that_only_a_vehicle_tells_is_not_a_similar_one(self):
+        row = self.trips.entity[0].trip_update
+        row.trip.route_id = ""
+        other = self.trips.entity.add(id="other").trip_update
+        other.trip.trip_id, other.trip.route_id = "x", "R"
+        vehicles = message()
+        vehicle = vehicles.entity.add(id="v").vehicle
+        vehicle.trip.trip_id, vehicle.trip.route_id = "t", "1_R"
+        index = SENSOR.VehicleIndex(vehicles)
+        for selector, expected in (("R", 0), ("1_R", 1)):
+            alerts = message()
+            add_alert(alerts, route_id=selector)
+            for template in (None, "https://example.org/{stop_id}"):
+                sensor = self.sensor()
+                sensor._route = "1_R"
+                data = sensor.data
+                data._vehicle_position_url = "https://example.org/vehicles"
+                data._stop_arrivals_url_template = template
+                with (
+                    self.subTest(selector=selector, arrivals=template),
+                    patch.object(
+                        data, "_get_vehicle_positions", return_value=({}, index, {})
+                    ),
+                    patch.object(
+                        data, "_update_stop_arrival_statuses", return_value=None
+                    ),
+                ):
+                    self.update(data, alerts)
                     found = sensor.extra_state_attributes["Service alerts"]
                     self.assertEqual(len(found), expected)
 

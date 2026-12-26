@@ -955,7 +955,7 @@ class PublicTransportData:
             for selector in alert.selectors
         ):
             removed = self._fetch_removed_trips()
-        self.alerts = AlertSnapshot(alerts, removed or ())
+        self.alerts = AlertSnapshot(alerts, () if removed is None else removed)
 
     def _fetch_removed_trips(self):
         """Read cancellations for alerts only; departures are left alone."""
@@ -971,7 +971,7 @@ class PublicTransportData:
         self._removed_trips_failed = False
         removed = build_removed_trips(feed)
         # Only a vehicle can tell the route of a trip that leaves it out.
-        if self._vehicle_position_url and not all(trip.route_id for trip in removed):
+        if self._vehicle_position_url and "" in removed.route_ids:
             _, vehicles_trips, _ = self._get_vehicle_positions()
             removed = build_removed_trips(feed, self._bind_vehicles(feed, vehicles_trips))
         return removed
