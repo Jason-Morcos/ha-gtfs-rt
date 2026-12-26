@@ -551,6 +551,25 @@ class AlertMatchingTests(unittest.TestCase):
             with self.subTest(offset=offset):
                 self.assertEqual(arrival._service_date, "20260403")
 
+    def test_run_of_a_similar_trip_that_the_schedule_tells_apart(self):
+        runs = self.feed_with({"trip_id": "7", "start_time": "08:00:00", "direction_id": 1})
+        alert = {"trip": {"trip_id": "1_7", "start_time": "08:10:00", "direction_id": 0}}
+        for trips, expected in (({"1_7": "R", "7": "R"}, True), ({}, False)):
+            self.assert_match(
+                expected,
+                alert,
+                [departure(trip="1_7")],
+                route="R",
+                stop_trips=trips,
+                removed_trips=runs,
+            )
+
+    def test_trip_on_another_route_of_the_feed(self):
+        feed = self.feed_with({"trip_id": "q", "route_id": "Q"}, {"trip_id": "r", "route_id": "R"})
+        for route, expected in (("Q", False), ("R", True), ("renamed", True)):
+            alert = {"trip": {"trip_id": "t", "route_id": route}}
+            self.assert_match(expected, alert, [departure()], removed_trips=feed)
+
     def test_feed_supplies_the_direction_of_a_trip(self):
         run = {"trip_id": "t", "route_id": "R"}
         away, unknown = {**run, "direction_id": 1}, run
@@ -837,6 +856,8 @@ class AlertMatchingTests(unittest.TestCase):
             (702, 700, False, True),
             (702, 3, False, True),
             (200, 3, False, True),
+            (400, 12, True, True),
+            (12, 400, False, True),
             (300, 2, False, True),
             (3, 200, True, True),
             (100, 2, True, True),

@@ -117,7 +117,7 @@ Configuration variables:
 - **stop_arrivals_url_template** (*Optional*): A stop-level arrivals endpoint template with exactly one kind of placeholder, `{stop_id}`; the stop ID is URL-encoded when substituted. When configured, it becomes the primary realtime source and is useful for agencies whose GTFS-RT TripUpdates omit the watched stops.
 - **static_schedule_url** (*Optional*): A static GTFS ZIP feed used to validate whether a stop is valid and whether service should currently exist. When configured, the entity stays `unknown` during normal no-service windows, and also stays `unknown` when a valid route/stop pair is missing from a truncated realtime stop list. It becomes `unavailable` when the route/stop is invalid or when the realtime feed itself cannot be fetched.
 - **transit_api_key** (*Optional*): Transit app API key. When configured with per-departure `transit_global_stop_id` values, Transit app stop departures are used as the preferred realtime source and GTFS/stop-arrivals remain available as fallback data.
-- **headers**(*Optional*): Expects a dictionary. If provided, the dictionary will be sent as headers. (e.g. {"Authorization": "mykey"}). If a feed redirects to a different host or port, or from HTTPS to HTTP, every header except `Accept`, `Accept-Language`, and `User-Agent` is dropped so API keys are never sent to another origin; an HTTP-to-HTTPS upgrade on the same host keeps them. If a provider redirects to another host that also needs the key, configure that final URL directly.
+- **headers**(*Optional*): Expects a dictionary. If provided, the dictionary will be sent as headers to every URL configured for this feed, even on different hosts. To use a feed that must not get them, such as another provider's, configure it separately. (e.g. {"Authorization": "mykey"}). If a feed redirects to a different host or port, or from HTTPS to HTTP, every header except `Accept`, `Accept-Language`, and `User-Agent` is dropped so API keys are never sent to another origin; an HTTP-to-HTTPS upgrade on the same host keeps them. If a provider redirects to another host that also needs the key, configure that final URL directly.
 - **departures** (*Required*): A list of routes and departure locations to watch
 - **unique_id** (*Optional*): A stable entity ID for the entity registry. It must be unique across every GTFS feed and legacy GTFS sensor in the installation.
 - **route** (*Optional*): The GTFS route ID. Omit it to include all routes at the stop; the same behavior applies to GTFS-RT, OneBusAway, Transit, and static schedule validation.
@@ -159,7 +159,8 @@ cannot be loaded. The alerts feed is loaded in the background, so a slow or fail
 one never affects departures or availability, and new alerts show on the sensor's
 next update. Alerts are not recorded in history. Home Assistant hides all attributes of an
 unavailable sensor, so alerts are not shown while the sensor's departures cannot
-be loaded. The configured `headers` are sent to this feed too.
+be loaded. The configured `headers` are sent to this feed too,
+even if it is on another host.
 
 Each alert has a `header`, `description`, `url`, `cause`, `effect` (for example
 `DETOUR` or `SIGNIFICANT_DELAYS`) and `until`. Any of them can be `null`. Texts

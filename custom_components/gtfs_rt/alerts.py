@@ -253,7 +253,7 @@ def matching_alerts(
         in_feed = {
             direction
             for report in reports
-            for _, _, direction in feed_trips.lookup(report.trip_id) or ()
+            for _, _, direction in feed_runs(report.trip_id)
         }
         return set() if None in in_feed else in_feed
 
@@ -280,6 +280,16 @@ def matching_alerts(
         return stop_trips.same(left, right) and (
             left == right or not {left, right} <= feed_trips.keys()
         )
+
+    def feed_runs(trip_id: str | None):
+        """Return the runs that the feed has of a trip."""
+        if not trip_id or trip_id in feed_trips:
+            return feed_trips.get(trip_id, ())
+        found = feed_trips.similar(trip_id)
+        # The schedule may know that the similar one is another trip.
+        if len(found) == 1 and same_trip(trip_id, found[0]):
+            return feed_trips[found[0]]
+        return ()
 
     if route_id:
         routes = {route_id}
@@ -413,7 +423,10 @@ def matching_alerts(
         return any(serves_route(route, directions) for route in trip_routes)
 
     def is_on_another_route(selector: AlertSelector, reports) -> bool:
-        """Return whether the schedule has the trip on a route the alert does not name."""
+        """Return whether the trip is known to be on a route the alert does not name."""
+        in_feed = {report.route_id for report in reports} & feed_routes
+        if selector.route_id in feed_routes and in_feed and selector.route_id not in in_feed:
+            return True
         scheduled = scheduled_routes(reports)
         return bool(scheduled) and route_directions.knows(selector.route_id) and not any(
             same_route(selector.route_id, route) for route in scheduled
@@ -448,7 +461,7 @@ def matching_alerts(
                 | {report.route_id for report in trip[0] if report.route_id},
                 same_route,
                 same_trip,
-                feed_trips,
+                feed_runs,
             )
             and (route_id or not is_on_another_route(selector, trip[0]))
         ]
@@ -599,12 +612,12 @@ def _is_trip(
     routes: set[str] | None,
     same_route,
     same_trip,
-    feed_trips: IdIndex,
+    feed_runs,
 ) -> bool:
     """Compare a selector with everything the providers reported about one trip.
 
     ``routes`` are the IDs that its route is known by, or None not to compare them.
-    ``feed_trips`` has the runs in the trip updates feed, as not every provider of
+    ``feed_runs`` returns the runs in the trip updates feed, as not every provider of
     departures names the run.
     """
     if selector.trip_id and not any(
@@ -637,7 +650,7 @@ def _is_trip(
     runs = [
         run[:2]
         for report in reports
-        for run in feed_trips.lookup(report.trip_id) or ()
+        for run in feed_runs(report.trip_id)
         if all(not (values and has) or has in values for values, has in zip(known, run))
     ]
     wanted = (selector.trip_start_date, selector.trip_start_time)
@@ -666,6 +679,9 @@ def _covers_mode(wanted: int | None, known: int | None) -> bool | None:
         if wanted % 100 == 0:
             return True
         return None if known % 100 == 0 else False
+    if {wanted, known} == {400, 12}:
+        # Monorail is one of the urban railways, but not the only kind.
+        return True if wanted == 400 else None
     wanted_mode, known_mode = _basic_mode(wanted), _basic_mode(known)
     if None in (wanted_mode, known_mode):
         return None

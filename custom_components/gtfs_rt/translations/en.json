@@ -10,7 +10,7 @@
           "service_alert_url": "Service alerts URL",
           "static_schedule_url": "Static GTFS schedule URL",
           "stop_arrivals_url_template": "Stop arrivals URL template",
-          "headers": "HTTP headers",
+          "headers": "HTTP headers (sent to every feed URL above)",
           "transit_api_key": "Transit API key"
         }
       },
@@ -36,7 +36,7 @@
           "service_alert_url": "Service alerts URL",
           "static_schedule_url": "Static GTFS schedule URL",
           "stop_arrivals_url_template": "Stop arrivals URL template",
-          "headers": "HTTP headers",
+          "headers": "HTTP headers (sent to every feed URL above)",
           "transit_api_key": "Transit API key"
         }
       }
