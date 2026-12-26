@@ -103,6 +103,11 @@ class VehicleDetails:
     position: object | None
     occupancy: str | None
 
+    @property
+    def is_useful(self):
+        """Return whether this says anything about the vehicle itself."""
+        return bool(self.vehicle_id or self.position or self.occupancy)
+
 
 class VehicleIndex(dict):
     """Retain the legacy trip map while distinguishing frequency instances."""
@@ -200,7 +205,8 @@ class VehicleIndex(dict):
         """
         reports = self._reports(trip)
         return all(value.vehicle_id != vehicle_id for _, value in reports) and any(
-            not self._is_ambiguous(trip.trip_id, key) for key, _ in reports
+            value.is_useful and not self._is_ambiguous(trip.trip_id, key)
+            for key, value in reports
         )
 
     def _is_ambiguous(self, trip_id, observed_key):

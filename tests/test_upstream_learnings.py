@@ -329,6 +329,15 @@ class UpstreamFeedTests(unittest.TestCase):
         detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
         self.assertEqual(detail.position.latitude, 1)
 
+    def test_report_without_a_vehicle_keeps_the_assigned_one(self):
+        self.add_trip().vehicle.id = "assigned"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "assigned", "", 1)
+        vehicles.entity.add(id="empty").vehicle.trip.trip_id = "t"
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 1)
+        self.assertEqual(detail.occupancy, "MANY_SEATS_AVAILABLE")
+
     def test_vehicle_outage_does_not_break_trips_and_recovery_clears_status(self):
         self.add_trip()
         self.data._vehicle_position_url = "https://example.org/vehicles"

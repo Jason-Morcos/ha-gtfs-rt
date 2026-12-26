@@ -137,6 +137,14 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
     return removed
 
 
+class AlertSnapshot(list):
+    """Alerts with the removed trips to match them with, unless departures have some."""
+
+    def __init__(self, alerts, removed_trips):
+        super().__init__(alerts)
+        self.removed_trips = removed_trips
+
+
 def build_alerts(feed) -> list[ServiceAlert]:
     """Decode the alerts in a feed. Activity is evaluated when they are shown."""
     alerts = []

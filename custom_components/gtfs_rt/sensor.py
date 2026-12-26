@@ -16,6 +16,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util import Throttle
 
 from .alerts import (
+    AlertSnapshot,
     alert_attributes,
     build_alerts,
     build_removed_trips,
@@ -366,6 +367,9 @@ class PublicTransportSensor(SensorEntity):
         alerts = self.data.alerts
         if alerts is None:
             return None
+        removed_trips = self.data.removed_trips
+        if removed_trips is None:
+            removed_trips = getattr(alerts, "removed_trips", ())
         now = dt_util.now()
         language = self.hass.config.language or "en"
         return [
@@ -376,7 +380,7 @@ class PublicTransportSensor(SensorEntity):
                 route_id=self._route,
                 departures=next_buses,
                 now=now,
-                removed_trips=self.data.get_removed_trips(),
+                removed_trips=removed_trips,
                 **self.data.get_alert_context(self._stop),
             )
         ]
@@ -424,7 +428,6 @@ class PublicTransportData:
         self.alert_feed_error = None
         # None while departures do not come from the trip updates feed.
         self.removed_trips = None
-        self._alert_removed_trips = ()
         self._removed_trips_failed = False
         self._schedule_status = {}
         self._last_stop_arrival_info = {}
@@ -450,11 +453,6 @@ class PublicTransportData:
         if not self._schedule_validator:
             return None
         return self._schedule_validator.get_route_label(route_id)
-
-    def get_removed_trips(self):
-        """Return the trips taken away from riders, for matching alerts."""
-        removed = self.removed_trips
-        return self._alert_removed_trips if removed is None else removed
 
     def get_alert_context(self, stop_id):
         """Return what the static schedule knows about matching alerts here."""
@@ -883,7 +881,7 @@ class PublicTransportData:
             # one reported on it. Without one, keep the vehicle the agency has
             # assigned: if it is still finishing another trip or an earlier run,
             # its own location is still where this departure's vehicle is.
-            if trip_vehicle:
+            if trip_vehicle and trip_vehicle.is_useful:
                 position, occupancy = trip_vehicle.position, trip_vehicle.occupancy
             elif isinstance(vehicles_trips, VehicleIndex) and vehicles_trips.is_unresolved(
                 trip, vehicle_id
@@ -948,17 +946,16 @@ class PublicTransportData:
             _LOGGER.info("Service alerts feed is available again")
         self.alert_feed_error = None
         # Healthy stop-level arrivals skip the trip updates feed, but only that
-        # feed reports the cancelled trips that some alerts are about.
-        removed = ()
-        if self.removed_trips is None and any(
-            selector.names_trip
+        # feed reports cancelled trips and tells similar routes and trips apart.
+        removed = self.removed_trips
+        if removed is None and any(
+            selector.names_trip or selector.route_id
             for alert in alerts
             if alert.active_until(dt_util.now()) is not None
             for selector in alert.selectors
         ):
             removed = self._fetch_removed_trips()
-        self._alert_removed_trips = removed
-        self.alerts = alerts
+        self.alerts = AlertSnapshot(alerts, removed or ())
 
     def _fetch_removed_trips(self):
         """Read cancellations for alerts only; departures are left alone."""

@@ -416,9 +416,11 @@ class StaticScheduleValidator:
     def _parse_schedule(self, archive) -> None:
         if not {"calendar.txt", "calendar_dates.txt"}.intersection(archive.namelist()):
             raise ValueError("GTFS requires calendar.txt or calendar_dates.txt")
-        for row in self._rows(archive, "agency.txt"):
-            self._agency_timezone = ZoneInfo(row["agency_timezone"])
-            break
+        agencies = list(self._rows(archive, "agency.txt"))
+        if agencies:
+            self._agency_timezone = ZoneInfo(agencies[0]["agency_timezone"])
+        # Routes may leave out their agency if there is only one.
+        sole_agency = agencies[0].get("agency_id") if len(agencies) == 1 else None
 
         trip_to_route_service: dict[str, tuple[str, str]] = {}
         trip_directions: dict[str, int] = {}
@@ -429,8 +431,8 @@ class StaticScheduleValidator:
             for row in csv.DictReader(io.TextIOWrapper(route_file, "utf-8-sig")):
                 route_id = row["route_id"]
                 route_ids[route_id] = None
-                if row.get("agency_id"):
-                    self._route_agencies[route_id] = row["agency_id"]
+                if agency := row.get("agency_id") or sole_agency:
+                    self._route_agencies[route_id] = agency
                 if (row.get("route_type") or "").strip().isdecimal():
                     self._route_types[route_id] = int(row["route_type"])
                 if "" in self._monitored_routes or route_id in self._monitored_routes:

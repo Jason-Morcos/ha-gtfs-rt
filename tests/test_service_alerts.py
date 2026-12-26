@@ -786,6 +786,49 @@ class AlertSensorTests(unittest.TestCase):
                     self.assertEqual(len(attrs["Upcoming departures"]), 1)
                     self.assertEqual(len(attrs["Service alerts"]), expected)
 
+    def test_stop_arrivals_do_not_change_which_alerts_match(self):
+        row = self.trips.entity[0].trip_update
+        row.trip.trip_id, row.trip.route_id = "1_t", "1_R"
+        other = self.trips.entity.add(id="other").trip_update
+        other.trip.trip_id, other.trip.route_id = "x", "R"
+        cancelled = self.trips.entity.add(id="cancelled").trip_update
+        cancelled.trip.trip_id, cancelled.trip.route_id = "c", "C"
+        cancelled.trip.schedule_relationship = cancelled.trip.CANCELED
+        cancelled.stop_time_update.add(stop_id="S")
+        for route, selector, expected in (
+            ("1_R", {"route_id": "R"}, 0),
+            ("1_R", {"route_id": "1_R"}, 1),
+            ("", {"route_id": "C"}, 1),
+        ):
+            alerts = message()
+            add_alert(alerts, **selector)
+            for arrivals in (None, "https://example.org/{stop_id}"):
+                with self.subTest(route=route, selector=selector, arrivals=arrivals):
+                    sensor = self.sensor()
+                    sensor._route = route
+                    sensor.data._stop_arrivals_url_template = arrivals
+                    with patch.object(
+                        sensor.data, "_update_stop_arrival_statuses", return_value=None
+                    ):
+                        self.update(sensor.data, alerts)
+                    found = sensor.extra_state_attributes["Service alerts"]
+                    self.assertEqual(len(found), expected)
+
+    def test_cancellation_survives_recovery_of_stop_arrivals(self):
+        trip = self.trips.entity[0].trip_update.trip
+        trip.schedule_relationship = trip.CANCELED
+        alerts = message()
+        add_alert(alerts, "Trip cancelled", trip={"trip_id": "t"})
+        sensor = self.sensor()
+        data = sensor.data
+        data._stop_arrivals_url_template = "https://example.org/{stop_id}"
+        with patch.object(data, "_update_stop_arrival_statuses", side_effect=["down", None]):
+            self.update(data, alerts)
+            # The next departures arrive before the next alerts do.
+            data.update()
+        self.assertIsNone(data.removed_trips)
+        self.assertEqual(len(sensor.extra_state_attributes["Service alerts"]), 1)
+
     def test_departures_do_not_wait_for_alerts(self):
         for url in (ALERT_URL, None):
             sensor = self.sensor(url)
@@ -856,7 +899,7 @@ class AlertSensorTests(unittest.TestCase):
                 self.update(data, alerts)
                 self.assertIsNone(data.removed_trips)
                 # Earlier cancellations must not explain an alert that starts later.
-                self.assertFalse(data.get_removed_trips())
+                self.assertFalse(data.alerts.removed_trips)
             real = SENSOR.fetch_feed
             with (
                 patch.object(
@@ -987,6 +1030,28 @@ class AlertSensorTests(unittest.TestCase):
             type(sensor.data), "alerts", PropertyMock(side_effect=[alerts, None]), create=True
         ):
             self.assertEqual(len(sensor._get_service_alerts([])), 1)
+
+    def test_sole_agency_applies_to_routes_that_leave_it_out(self):
+        agency = "agency_id,agency_name,agency_url,agency_timezone\n"
+        row = "%s,Example,https://example.org,America/Los_Angeles\n"
+        for agencies, expected in (("A",), {"R": "A"}), (("A", "B"), {}):
+            archive = health_fixture.build_archive(
+                {
+                    "agency.txt": agency + "".join(row % name for name in agencies),
+                    "routes.txt": "route_id,route_short_name\nR,1\n",
+                    "stops.txt": "stop_id\nS\n",
+                    "trips.txt": "route_id,service_id,trip_id\nR,all,r\n",
+                    "stop_times.txt": (
+                        "trip_id,departure_time,stop_id,stop_sequence\nr,08:00:00,S,1\n"
+                    ),
+                    "calendar_dates.txt": "service_id,date,exception_type\nall,20260403,1\n",
+                }
+            )
+            validator = health_fixture.StaticScheduleValidator(
+                "https://example.org/static", [("R", "S")]
+            )
+            validator._load_schedule_from_bytes(archive)
+            self.assertEqual(dict(validator.get_route_agencies()), expected)
 
     def test_attribute_is_absent_when_not_configured(self):
         sensor = self.sensor(url=None)
