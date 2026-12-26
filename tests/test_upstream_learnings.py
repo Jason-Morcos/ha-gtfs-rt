@@ -235,6 +235,16 @@ class UpstreamFeedTests(unittest.TestCase):
         index.set_trip_instances(trips)
         self.assertIsNone(index.for_trip(trips[0], "named"))
 
+    def test_report_from_another_day_does_not_hide_the_only_fitting_one(self):
+        self.add_trip("f", start_date="20260403").vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "unrelated", 5)
+        for vehicle, latitude, date in (("a", 1, "20260403"), ("b", 2, "20260402")):
+            row = self.add_vehicle(vehicles, vehicle, "f", latitude, start_time="08:00:00")
+            row.trip.start_date = date
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 1)
+
     def test_vehicle_outage_does_not_break_trips_and_recovery_clears_status(self):
         self.add_trip()
         self.data._vehicle_position_url = "https://example.org/vehicles"

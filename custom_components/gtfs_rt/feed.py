@@ -145,13 +145,12 @@ class VehicleIndex(dict):
                 self._by_vehicle_id.setdefault(value.vehicle_id, []).append((key, value))
             previous = self._by_trip.get(key, value)
             self._by_trip[key] = value if previous == value else None
-            previous = self._by_trip_id.get(row.trip.trip_id, (key, value))
-            self._by_trip_id[row.trip.trip_id] = (
-                (key, value) if previous == (key, value) else None
-            )
-        for trip_id, candidate in self._by_trip_id.items():
-            if candidate and candidate[1].vehicle_id:
-                self[trip_id] = candidate[1].vehicle_id
+            self._by_trip_id.setdefault(row.trip.trip_id, set()).add((key, value))
+        for trip_id, reports in self._by_trip_id.items():
+            if len(reports) == 1:
+                (_, value), = reports
+                if value.vehicle_id:
+                    self[trip_id] = value.vehicle_id
 
     def set_trip_instances(self, trips):
         """Bind the current TripUpdates before lending vehicle enrichment."""
@@ -187,13 +186,15 @@ class VehicleIndex(dict):
                 return None
             observed_key = key
         else:
-            candidate = self._by_trip_id.get(trip.trip_id)
-            if candidate is None:
+            # A known conflicting service instance cannot lend position or route,
+            # nor hide the only report that fits.
+            fitting = [
+                report for report in self._by_trip_id.get(trip.trip_id, ())
+                if not _conflicts(key, report[0])
+            ]
+            if len(fitting) != 1:
                 return None
-            observed_key, value = candidate
-        # A known conflicting service instance cannot lend position or route.
-        if _conflicts(key, observed_key):
-            return None
+            observed_key, value = fitting[0]
         return None if self._is_ambiguous(trip.trip_id, observed_key) else value
 
     def _is_ambiguous(self, trip_id, observed_key):

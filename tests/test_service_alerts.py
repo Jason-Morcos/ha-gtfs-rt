@@ -94,6 +94,11 @@ class AlertMatchingTests(unittest.TestCase):
     def test_station_alert_reaches_its_platform(self):
         self.assert_match(True, {"stop_id": "station"}, station_id="station")
         self.assert_match(False, {"stop_id": "station"})
+        other_platform = {"stop_id": "station", "route_id": "R"}
+        for routes, expected in (({"Q": None}, False), ({"R": None}, True)):
+            self.assert_match(
+                expected, other_platform, station_id="station", route_directions=routes
+            )
 
     def test_direction_hides_only_what_the_schedule_proves(self):
         selector = {"route_id": "R", "direction_id": 0}
@@ -168,6 +173,20 @@ class AlertMatchingTests(unittest.TestCase):
             self.assert_match(False, alert, route="R", stop_trips={"z": "R"}, **removed)
         deleted = self.removed(relationship=pb.TripDescriptor.DELETED)
         self.assertEqual(deleted, [])
+
+    def test_alert_places_a_cancellation_that_names_only_the_trip(self):
+        for route in ("", "R"):
+            context = {"removed_trips": self.removed(route=route)}
+            trip = {"trip": {"trip_id": "x"}}
+            self.assert_match(False, trip, **context)
+            self.assert_match(True, {**trip, "stop_id": "S"}, **context)
+            self.assert_match(False, {**trip, "stop_id": "other"}, **context)
+            self.assert_match(True, {**trip, "route_id": "R"}, route="R", **context)
+            self.assert_match(False, {**trip, "route_id": "R"}, route="Q", **context)
+            # The schedule proves that this trip does not come here.
+            self.assert_match(
+                False, {**trip, "route_id": "R"}, route="R", stop_trips={"z": "R"}, **context
+            )
 
     def test_alert_for_a_trip_that_skips_the_stop(self):
         alert = {"trip": {"trip_id": "x"}}

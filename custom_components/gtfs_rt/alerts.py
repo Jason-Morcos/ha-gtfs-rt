@@ -73,6 +73,7 @@ def build_removed_trips(feed) -> list[RemovedTrip]:
     """Return the trips a TripUpdates feed takes away from riders.
 
     DELETED trips are left out: GTFS-realtime says not to tell riders about them.
+    As for departures, a stop has to be identified by its stop_id.
     """
     removed = []
     for entity in feed.entity:
@@ -158,11 +159,13 @@ def matching_alerts(
             report.route_id for reports in trips for report in reports if report.route_id
         }
         routes.update(route_directions)
-    here = [
-        trip
-        for removed in removed_trips
-        if (trip := _removed_here(removed, stop_id, route_id, routes, stop_trips))
-    ]
+    here, unplaced = [], []
+    for removed in removed_trips:
+        trip, serves = _place_removed(removed, stop_id, route_id, routes, stop_trips)
+        if serves is None:
+            unplaced.append(trip)
+        elif serves:
+            here.append(trip)
     trips.extend((trip,) for trip in here)
     if not route_id:
         routes.update(trip.route_id for trip in here if trip.route_id)
@@ -174,15 +177,19 @@ def matching_alerts(
             if route_id:
                 if not route_id_matches(route_id, selector.route_id):
                     return False
-            # Without a configured route, any route at an affected stop counts.
-            elif not selector.stop_id and not any(
+            # Without a configured route, any route at an affected stop counts. A
+            # station's other platforms may have routes that do not come here.
+            elif selector.stop_id != stop_id and not any(
                 _same_id(route, selector.route_id) for route in routes
             ):
                 return False
-        if selector.names_trip and not any(
-            _is_trip(selector, reports) for reports in trips
-        ):
-            return False
+        if selector.names_trip:
+            candidates = trips
+            if selector.stop_id or selector.route_id:
+                # The alert itself says that the trip concerns this sensor.
+                candidates = [*trips, *((trip,) for trip in unplaced)]
+            if not any(_is_trip(selector, reports) for reports in candidates):
+                return False
         if selector.route_type is not None:
             modes = {_basic_mode((route_types or {}).get(route)) for route in routes}
             wanted = _basic_mode(selector.route_type)
@@ -265,22 +272,24 @@ def _selectors(entities):
             yield selector
 
 
-def _removed_here(removed, stop_id, route_id, routes, stop_trips):
-    """Return a removed trip, with its route if known, if it served this sensor."""
+def _place_removed(removed, stop_id, route_id, routes, stop_trips):
+    """Return a removed trip, with its route if known, and if it served a sensor.
+
+    The answer is None when neither the feeds nor the schedule can tell.
+    """
     scheduled_route = (stop_trips or {}).get(removed.trip_id)
     route = removed.route_id or scheduled_route or ""
+    trip = replace(removed, route_id=route)
+    if route_id and route and not route_id_matches(route_id, route):
+        return trip, False
     if removed.stop_ids:
         if stop_id not in removed.stop_ids:
-            return None
-    elif stop_trips:
-        if scheduled_route is None:
-            return None
+            return trip, False
+        return trip, True if route or not route_id else None
+    if stop_trips:
+        return trip, scheduled_route is not None
     # Only the route is left to tell whether the trip would have come here.
-    elif not any(_same_id(known, route) for known in routes):
-        return None
-    if route_id and not (route and route_id_matches(route_id, route)):
-        return None
-    return replace(removed, route_id=route)
+    return trip, any(_same_id(known, route) for known in routes) or None
 
 
 def _is_trip(selector: AlertSelector, reports) -> bool:
