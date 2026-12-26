@@ -308,6 +308,7 @@ def matching_alerts(
             for route in routes_of(reports)
         )
     live_trips = {report.trip_id for reports, _ in trips for report in reports} - {None, ""}
+    live_routes = {report.route_id for reports, _ in trips for report in reports} - {None, ""}
     trips_by_id = {}
     for trip in trips:
         for trip_id in {normalize_prefixed_id(report.trip_id) for report in trip[0]}:
@@ -326,6 +327,7 @@ def matching_alerts(
         if selector.agency_id not in agencies and (
             selector.stop_id
             or (selector.route_id and selector.route_id == route)
+            or (selector.route_id in live_routes and same_route(selector.route_id, route))
             or (selector.trip_id and stop_trips.knows(selector.trip_id))
             or selector.trip_id in live_trips
         ):
@@ -670,8 +672,11 @@ def _covers_mode(wanted: int | None, known: int | None) -> bool | None:
     if wanted_mode != known_mode:
         return False
     # Families overlap (401 and 500 are both metro), and a basic type does not
-    # say which kind of service a route is.
-    if both_extended or (wanted >= 100 and wanted % 100 and wanted != 405):
+    # say which kind of service a route is: a bus need not be a coach (200), nor a
+    # train a suburban one (300).
+    if both_extended or wanted in (200, 300) or (
+        wanted >= 100 and wanted % 100 and wanted != 405
+    ):
         return None
     return True
 

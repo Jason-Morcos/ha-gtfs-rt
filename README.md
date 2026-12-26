@@ -175,6 +175,8 @@ content: >
 ```
 
 An alert about one trip is shown while that trip is among the upcoming departures.
+If it names the trip only by route and start time, the realtime feed has to give
+the start time too.
 An alert about a cancelled trip, or a trip that skips your stop, is shown while
 the trip updates feed reports that trip as cancelled or skipping it. If a
 cancellation does not list its stops, any trip on your route matches, unless

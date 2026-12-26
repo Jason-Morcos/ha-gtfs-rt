@@ -446,6 +446,12 @@ class AlertMatchingTests(unittest.TestCase):
         ):
             alert = {**selector, "agency_id": "MTASBWY"}
             self.assert_match(expected, alert, [departure()], **context)
+        # Departures may use an ID that only stands for the schedule's.
+        alert = {"route_id": "1_R", "agency_id": "MTASBWY"}
+        for route in ("R", ""):
+            live = {**context, "route": route}
+            self.assert_match(True, alert, [departure("1_R")], **live)
+            self.assert_match(False, alert, [departure("R")], **live)
         context["route_agencies"] = {"R": "MTA NYCT", "Q": "MTASBWY"}
         alert = {"route_id": "R", "agency_id": "MTASBWY"}
         self.assert_match(False, alert, [departure()], **context)
@@ -830,6 +836,10 @@ class AlertMatchingTests(unittest.TestCase):
             # The schedule does not say which kind of service the route is.
             (702, 700, False, True),
             (702, 3, False, True),
+            (200, 3, False, True),
+            (300, 2, False, True),
+            (3, 200, True, True),
+            (100, 2, True, True),
             (401, 500, False, True),
         ):
             context = {"route": "R", "route_types": {"R": known}}
