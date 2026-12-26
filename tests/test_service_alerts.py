@@ -4,7 +4,7 @@ import datetime as dt
 import sys
 import types
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from google.transit import gtfs_realtime_pb2 as pb
 import test_health as health_fixture
@@ -282,6 +282,32 @@ class AlertMatchingTests(unittest.TestCase):
                             route=route,
                             **context,
                         )
+
+    def test_agency_alert_needs_a_route_known_to_be_that_agencys(self):
+        renamed = [departure("provider:x", "unmapped")]
+        for agencies, expected in (({"r": "B"}, False), ({}, True)):
+            self.assert_match(
+                expected,
+                {"agency_id": "A"},
+                renamed,
+                route_directions={"r": None},
+                route_agencies=agencies,
+            )
+
+    def test_station_alert_keeps_a_trip_to_its_own_platform(self):
+        alert = {"stop_id": "station", "trip": {"trip_id": "x"}}
+        for station_trips, expected in (({"x": "R", "z": "R"}, False), ({"z": "R"}, True)):
+            for route in ("R", ""):
+                self.assert_match(
+                    expected,
+                    alert,
+                    route=route,
+                    station_id="station",
+                    removed_trips=self.removed(),
+                    stop_trips={"z": "R"},
+                    station_trips=station_trips,
+                    route_directions={"R": None},
+                )
 
     def test_ambiguous_route_does_not_settle_an_ambiguous_trip(self):
         known = frozenset({"1_R", "2_R"})
@@ -769,7 +795,7 @@ class AlertSensorTests(unittest.TestCase):
                 patch.object(
                     SENSOR,
                     "fetch_feed",
-                    side_effect=lambda url, headers: real(url, headers)
+                    side_effect=lambda url, headers, *timeout: real(url, headers, *timeout)
                     if url == ALERT_URL
                     else (_ for _ in ()).throw(SENSOR.FeedFetchError("down")),
                 ),
@@ -886,6 +912,14 @@ class AlertSensorTests(unittest.TestCase):
             sensor.data.alerts = ALERTS.build_alerts(alerts)
             with self.subTest(trip_id=trip_id):
                 self.assertEqual(len(sensor._get_service_alerts([])), expected)
+
+    def test_refresh_during_a_state_write_is_harmless(self):
+        sensor = self.sensor()
+        alerts = ALERTS.build_alerts(self.alerts)
+        with patch.object(
+            type(sensor.data), "alerts", PropertyMock(side_effect=[alerts, None]), create=True
+        ):
+            self.assertEqual(len(sensor._get_service_alerts([])), 1)
 
     def test_attribute_is_absent_when_not_configured(self):
         sensor = self.sensor(url=None)

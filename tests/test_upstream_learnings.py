@@ -193,6 +193,16 @@ class UpstreamFeedTests(unittest.TestCase):
         self.assertEqual(detail.trip_id, "copy")
         self.assertEqual(detail.trip_start_time, "08:10:00")
 
+    def test_duplicated_trip_is_on_the_route_of_its_original(self):
+        row = self.add_trip("original", "")
+        row.trip.schedule_relationship = pb.TripDescriptor.DUPLICATED
+        row.trip_properties.trip_id = "copy"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "first", "original", 1, route="R")
+        self.add_vehicle(vehicles, "second", "copy", 5)
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 5)
+
     def test_named_vehicle_is_kept_when_no_other_vehicle_reports_the_trip(self):
         self.add_trip().vehicle.id = "named"
         vehicles = pb.FeedMessage()

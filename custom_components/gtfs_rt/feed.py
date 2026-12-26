@@ -11,7 +11,7 @@ from google.transit import gtfs_realtime_pb2
 
 from .const import REQUEST_TIMEOUT
 from .net import get_with_safe_redirects
-from .realtime import valid_position
+from .realtime import effective_trip, valid_position
 
 ACCEPT = "application/x-protobuf, application/octet-stream;q=0.9, */*;q=0.8"
 
@@ -28,7 +28,7 @@ class InvalidFeedError(FeedFetchError):
     """A response was not a GTFS-realtime feed."""
 
 
-def fetch_feed(url, headers):
+def fetch_feed(url, headers, timeout=REQUEST_TIMEOUT):
     """Download and decode a feed. Call only from an executor."""
     request_headers = dict(headers or {})
     if not any(key.lower() == "accept" for key in request_headers):
@@ -36,7 +36,7 @@ def fetch_feed(url, headers):
     response = None
     try:
         response = get_with_safe_redirects(
-            requests.get, url, headers=request_headers, timeout=REQUEST_TIMEOUT
+            requests.get, url, headers=request_headers, timeout=timeout
         )
         response.raise_for_status()
     except Exception as err:
@@ -183,6 +183,14 @@ class VehicleIndex(dict):
                 if not self._is_ambiguous(trip.trip_id, observed_key):
                     return value
         return None
+
+    def route_for(self, trip_update):
+        """Return the route of a trip; a duplicate is on that of its original."""
+        for trip in (effective_trip(trip_update), trip_update.trip):
+            vehicle = self.for_trip(trip, trip_update.vehicle.id)
+            if vehicle and vehicle.route_id:
+                return vehicle.route_id
+        return ""
 
     def is_unresolved(self, trip, vehicle_id):
         """Return whether only vehicles other than this one report the trip.

@@ -23,5 +23,7 @@ DEFAULT_TITLE = "GTFS-Realtime"
 DOMAIN = "gtfs_rt"
 ICON = "mdi:bus"
 REQUEST_TIMEOUT = 30
+# Departures wait for the alerts, so give up on those sooner.
+ALERT_REQUEST_TIMEOUT = 10
 TRANSIT_API_STOP_DEPARTURES_URL = "https://external.transitapp.com/v3/public/stop_departures"
 TIME_STR_FORMAT = "%H:%M"

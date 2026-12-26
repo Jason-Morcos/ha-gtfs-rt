@@ -87,12 +87,12 @@ class RemovedTrip:
     _direction_id: int | None = None
 
 
-def build_removed_trips(feed, vehicle_for_trip=None) -> list[RemovedTrip]:
+def build_removed_trips(feed, vehicles=None) -> list[RemovedTrip]:
     """Return the trips a TripUpdates feed takes away from riders.
 
     DELETED trips are left out: GTFS-realtime says not to tell riders about them.
     As for departures, a stop has to be identified by its stop_id, and the
-    vehicle from ``vehicle_for_trip`` supplies the route when a trip omits it.
+    ``vehicles`` index supplies the route when a trip omits it.
     """
     removed = []
     for entity in feed.entity:
@@ -111,9 +111,8 @@ def build_removed_trips(feed, vehicle_for_trip=None) -> list[RemovedTrip]:
         )
         if cancelled or stop_ids:
             route_id = trip.route_id
-            if not route_id and vehicle_for_trip:
-                vehicle = vehicle_for_trip(trip, entity.trip_update.vehicle.id)
-                route_id = vehicle.route_id if vehicle else ""
+            if not route_id and vehicles is not None:
+                route_id = vehicles.route_for(entity.trip_update)
             removed.append(
                 RemovedTrip(
                     trip.trip_id,
@@ -311,8 +310,13 @@ def matching_alerts(
     def may_come_here(selector: AlertSelector, reports) -> bool:
         """Return whether a trip at this station may use this stop.
 
-        Other platforms may have routes, or directions, that do not come here.
+        Other platforms may have trips, routes or directions that do not come here.
         """
+        if any(
+            report.trip_id in (station_trips or ()) and report.trip_id not in stop_trips
+            for report in reports
+        ):
+            return False
         trip_routes = routes_for(selector, reports)
         if trip_routes == {""} or not routes:
             return True
@@ -394,6 +398,9 @@ def matching_alerts(
             # station's other platforms may have routes that do not come here.
             if not candidates and selector.stop_id == stop_id:
                 candidates = {selector.route_id}
+        if not selector.names_place:
+            # A provider's own name for a route here says nothing about its agency.
+            candidates = [r for r in candidates if route_agencies.lookup(r)] or candidates
         # One route has to satisfy the whole selector.
         return any(fits_route(selector, route) for route in candidates)
 

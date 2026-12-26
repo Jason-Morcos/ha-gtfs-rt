@@ -24,6 +24,7 @@ from .alerts import (
 from .availability import should_mark_entity_unavailable
 from .config import FEED_CONFIG_SCHEMA, normalize_feed_config
 from .const import (
+    ALERT_REQUEST_TIMEOUT,
     CONF_DEPARTURES,
     CONF_FEED_ID,
     CONF_HEADERS,
@@ -362,14 +363,16 @@ class PublicTransportSensor(SensorEntity):
 
     def _get_service_alerts(self, next_buses):
         """Return the active alerts, or None when the feed could not be loaded."""
-        if self.data.alerts is None:
+        # A refresh in another thread may replace them meanwhile.
+        alerts = self.data.alerts
+        if alerts is None:
             return None
         now = dt_util.now()
         language = self.hass.config.language or "en"
         return [
             alert_attributes(alert, now, language)
             for alert in matching_alerts(
-                self.data.alerts,
+                alerts,
                 stop_id=self._stop,
                 route_id=self._route,
                 departures=next_buses,
@@ -818,7 +821,7 @@ class PublicTransportData:
 
     @staticmethod
     def _bind_vehicles(feed, vehicles_trips):
-        """Return a lookup of the vehicle on a trip in this feed, if there is one."""
+        """Return the vehicles, ready to look up this feed's trips, if there are any."""
         if not isinstance(vehicles_trips, VehicleIndex):
             return None
         vehicles_trips.set_trip_instances(
@@ -829,7 +832,7 @@ class PublicTransportData:
                 entity.trip_update.trip.DELETED,
             )
         )
-        return vehicles_trips.for_trip
+        return vehicles_trips
 
     def _update_route_statuses(self, vehicle_positions, vehicles_trips, vehicle_occupancy):
         from google.transit import gtfs_realtime_pb2
@@ -844,9 +847,9 @@ class PublicTransportData:
 
         departure_times = {}
         now = dt_util.now().timestamp()
-        vehicle_for_trip = self._bind_vehicles(feed, vehicles_trips)
+        vehicles = self._bind_vehicles(feed, vehicles_trips)
         if self.service_alert_url:
-            self.removed_trips = build_removed_trips(feed, vehicle_for_trip)
+            self.removed_trips = build_removed_trips(feed, vehicles)
 
         for entity in feed.entity:
             if entity.is_deleted or not entity.HasField("trip_update"):
@@ -859,9 +862,12 @@ class PublicTransportData:
 
             trip = effective_trip(trip_update)
             trip_vehicle = (
-                vehicle_for_trip(trip, trip_update.vehicle.id) if vehicle_for_trip else None
+                None if vehicles is None
+                else vehicles.for_trip(trip, trip_update.vehicle.id)
             )
-            route_id = trip.route_id or (trip_vehicle.route_id if trip_vehicle else "")
+            route_id = trip.route_id or (
+                "" if vehicles is None else vehicles.route_for(trip_update)
+            )
             vehicle_id = trip_update.vehicle.id or (
                 trip_vehicle.vehicle_id if trip_vehicle else
                 None if isinstance(vehicles_trips, VehicleIndex) else vehicles_trips.get(trip.trip_id)
@@ -922,7 +928,9 @@ class PublicTransportData:
     def _update_alerts(self):
         """Refresh service alerts; a failure never affects departures."""
         try:
-            alerts = build_alerts(fetch_feed(self.service_alert_url, self._headers))
+            alerts = build_alerts(
+                fetch_feed(self.service_alert_url, self._headers, ALERT_REQUEST_TIMEOUT)
+            )
         except FeedFetchError as err:
             if self.alert_feed_error is None:
                 _LOGGER.warning("Unable to refresh service alerts (%s)", err)
@@ -946,7 +954,9 @@ class PublicTransportData:
     def _update_removed_trips(self):
         """Read cancellations for alerts only; departures are left alone."""
         try:
-            feed = fetch_feed(self._trip_update_url, self._headers)
+            feed = fetch_feed(
+                self._trip_update_url, self._headers, ALERT_REQUEST_TIMEOUT
+            )
         except FeedFetchError as err:
             if not self._removed_trips_failed:
                 _LOGGER.warning(
