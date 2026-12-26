@@ -121,7 +121,7 @@ Configuration variables:
 - **departures** (*Required*): A list of routes and departure locations to watch
 - **unique_id** (*Optional*): A stable entity ID for the entity registry. It must be unique across every GTFS feed and legacy GTFS sensor in the installation.
 - **route** (*Optional*): The GTFS route ID. Omit it to include all routes at the stop; the same behavior applies to GTFS-RT, OneBusAway, Transit, and static schedule validation.
-- **stopid** (*Required*): The stopid for the location you want etas for
+- **stopid** (*Required*): The GTFS `stop_id` for the location you want etas for. If only the stop arrivals endpoint needs a prefix, such as `1_`, put it in `stop_arrivals_url_template`
 - **transit_global_stop_id** (*Optional*): Transit app global stop id for this departure, such as `AGENCY:12345`.
 - **transit_route** (*Optional*): Transit app route label/id for this departure. Defaults to `route` when omitted.
 
@@ -174,6 +174,7 @@ content: >
   {% endfor %}
 ```
 
+An alert about one trip is shown while that trip is among the upcoming departures.
 An alert about a cancelled trip, or a trip that skips your stop, is shown while
 the trip updates feed reports that trip as cancelled or skipping it. If a
 cancellation does not list its stops, any trip on your route matches, unless

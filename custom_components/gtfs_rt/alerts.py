@@ -595,6 +595,9 @@ def _is_trip(
         {getattr(report, field) for report in reports} - {None, ""}
         for field in ("trip_start_date", "trip_start_time")
     ]
+    known[0] = known[0] or {
+        getattr(report, "_service_date", None) for report in reports
+    } - {None}
     # What no provider says about the run has to come from one run in the feed.
     runs = [
         run[:2]

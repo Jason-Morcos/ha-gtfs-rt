@@ -133,6 +133,25 @@ class UpstreamFeedTests(unittest.TestCase):
         self.assertIsNotNone(details[0].position)
         self.assertIsNone(details[1].position)
 
+    def test_route_recovery_during_a_vehicle_handoff(self):
+        row = self.add_trip("t", start_date="20260403")
+        row.trip.ClearField("route_id")
+        row.vehicle.id = "B"
+        for other, expected in ((None, True), ("R", True), ("Q", False)):
+            vehicles = pb.FeedMessage()
+            for vehicle, route, start in (
+                ("A", "R", ""), ("B", "", "08:00:00"), ("C", other, "")
+            ):
+                if route is None:
+                    continue
+                item = vehicles.entity.add(id=vehicle).vehicle
+                item.trip.trip_id, item.trip.route_id = "t", route
+                item.trip.start_date, item.trip.start_time = "20260403", start
+                item.vehicle.id = vehicle
+            with self.subTest(other=other):
+                info = self.refresh(maps=({}, FEED.VehicleIndex(vehicles), {}))
+                self.assertEqual("R" in info, expected)
+
     def test_route_recovery_only_from_matching_trip_including_idless_vehicle(self):
         trip = self.add_trip(route="")
         vehicles = pb.FeedMessage()

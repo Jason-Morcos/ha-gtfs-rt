@@ -195,6 +195,17 @@ class VehicleIndex(dict):
             vehicle = self.for_trip(trip, trip_update.vehicle.id)
             if vehicle and vehicle.route_id:
                 return vehicle.route_id
+            # The vehicle on the trip may leave the route out, but not another one
+            # that reports the same run, such as the one it takes over from.
+            routes = {
+                value.route_id
+                for key, value in self._by_trip_id.get(trip.trip_id, ())
+                if value.route_id
+                and not _conflicts(trip_key(trip), key)
+                and not self._is_ambiguous(trip.trip_id, key)
+            }
+            if len(routes) == 1:
+                return routes.pop()
         return ""
 
     def is_unresolved(self, trip, vehicle_id):

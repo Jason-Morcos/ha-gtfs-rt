@@ -12,6 +12,7 @@ import test_sensor as fixture
 
 SENSOR = fixture.sensor_module
 ALERTS = sys.modules["custom_components.gtfs_rt.alerts"]
+REALTIME = sys.modules["custom_components.gtfs_rt.realtime"]
 NOW = dt.datetime(2026, 4, 3, 12, tzinfo=dt.timezone(dt.timedelta(hours=-7)))
 ALERT_URL = "https://example.org/alerts?key=private"
 
@@ -477,6 +478,35 @@ class AlertMatchingTests(unittest.TestCase):
         for time, expected in (("08:00:00", True), ("09:00:00", False)):
             run = {"trip_id": "t", "start_time": time}
             self.assert_match(expected, {"trip": run}, dated, route="R", removed_trips=runs)
+
+    def test_service_date_of_a_stop_arrival_names_its_run(self):
+        runs = self.feed_with(
+            {"trip_id": "t", "start_date": "20260403"},
+            {"trip_id": "t", "start_date": "20260404"},
+        )
+        midnight = int(NOW.replace(hour=0).timestamp() * 1000)
+        for service_date, dates in (
+            (midnight, ["20260403"]),
+            (None, ["20260403", "20260404"]),
+            ("unknown", ["20260403", "20260404"]),
+        ):
+            arrival = REALTIME.build_onebusaway_stop_details(
+                {
+                    "tripId": "1_t",
+                    "routeId": "1_R",
+                    "serviceDate": service_date,
+                    "predictedDepartureTime": int(NOW.timestamp() * 1000) + 300000,
+                }
+            )
+            self.assertIsNone(arrival.trip_start_date)
+            for date in ("20260403", "20260404"):
+                self.assert_match(
+                    date in dates,
+                    {"trip": {"trip_id": "t", "start_date": date}},
+                    [arrival],
+                    route="R",
+                    removed_trips=runs,
+                )
 
     def test_feed_supplies_the_direction_of_a_trip(self):
         run = {"trip_id": "t", "route_id": "R"}

@@ -35,6 +35,8 @@ class StopDetails:
     # metadata. Later cache/stop-wide merges must retain the same evidence.
     _reports: tuple[StopDetails, ...] = field(default=(), compare=False, repr=False)
     _direction_id: int | None = field(default=None, compare=False, repr=False)
+    # The service date of a provider that does not name the run as GTFS-RT does.
+    _service_date: str | None = field(default=None, compare=False, repr=False)
 
 
 DUPLICATE_DEPARTURE_WINDOW = dt.timedelta(minutes=2)
@@ -444,6 +446,15 @@ def build_onebusaway_stop_details(item: dict) -> StopDetails | None:
         else None
     )
     is_realtime = bool(predicted_ms)
+    service_date = None
+    try:
+        if service_ms := int(item.get("serviceDate") or 0):
+            # Midnight at the agency, whose time zone is not given. Twelve hours
+            # later it is the same date in UTC.
+            noon = dt.datetime.fromtimestamp(service_ms / 1000 + 43200, dt.timezone.utc)
+            service_date = noon.strftime("%Y%m%d")
+    except (TypeError, ValueError, OverflowError, OSError):
+        pass  # It only helps to match alerts.
 
     return StopDetails(
         arrival_time=dt.datetime.fromtimestamp(chosen_ms / 1000, dt.timezone.utc),
@@ -464,6 +475,7 @@ def build_onebusaway_stop_details(item: dict) -> StopDetails | None:
         _stop_sequence=("onebusaway", item["stopSequence"])
         if type(item.get("stopSequence")) is int and item["stopSequence"] >= 0
         else None,
+        _service_date=service_date,
     )
 
 
