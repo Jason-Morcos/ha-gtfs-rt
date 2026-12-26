@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from google.transit import gtfs_realtime_pb2
 
 from .realtime import (
+    TRACKING_SOURCE_GTFS_RT,
     IdIndex,
     effective_trip,
     normalize_prefixed_id,
@@ -327,6 +328,19 @@ def matching_alerts(
         directions = directions_of(reports)
         return any(serves_route(route, directions) for route in trip_routes)
 
+    # The agency's own feed, like its schedule, uses different IDs for different trips.
+    feed_trips = {removed.trip_id for removed in removed_trips} | {
+        report.trip_id
+        for detail in departures
+        for report in detail._reports or (detail,)
+        if report.tracking_source == TRACKING_SOURCE_GTFS_RT
+    }
+
+    def same_trip(left: str, right: str | None) -> bool:
+        return stop_trips.same(left, right) and (
+            left == right or not {left, right} <= feed_trips
+        )
+
     def is_on_another_route(selector: AlertSelector, reports) -> bool:
         """Return whether the schedule has the trip on a route the alert does not name."""
         scheduled = scheduled_routes(reports)
@@ -353,7 +367,7 @@ def matching_alerts(
                 None if route_id else routes_of(trip[0])
                 | {report.route_id for report in trip[0] if report.route_id},
                 same_route,
-                stop_trips.same,
+                same_trip,
             )
             and (route_id or not is_on_another_route(selector, trip[0]))
         ]
@@ -366,7 +380,7 @@ def matching_alerts(
         # Two agencies' trips can look the same without their prefixes.
         ids = {
             report.trip_id for reports, _ in found for report in reports
-            if stop_trips.same(selector.trip_id, report.trip_id)
+            if same_trip(selector.trip_id, report.trip_id)
         }
         if found and selector.trip_id:
             ids.update(similar_trips(selector))

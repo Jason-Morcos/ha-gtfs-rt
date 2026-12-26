@@ -305,6 +305,14 @@ class AlertMatchingTests(unittest.TestCase):
                 route_types={"bus": 3, "rail": 2},
             )
 
+    def test_trips_of_one_feed_are_not_taken_for_each_other(self):
+        early = departure(trip="t", trip_start_time="08:00:00")
+        later = {"trip_start_time": "08:10:00"}
+        alert = {"trip": {"trip_id": "t", "start_time": "08:10:00"}}
+        for source, expected in (("gtfs_rt", False), ("onebusaway", True)):
+            other = departure(trip="1_t", tracking_source=source, **later)
+            self.assert_match(expected, alert, [early, other])
+
     def test_station_alert_keeps_a_trip_to_its_own_platform(self):
         alert = {"stop_id": "station", "trip": {"trip_id": "x"}}
         for station_trips, expected in (
