@@ -305,14 +305,6 @@ class AlertMatchingTests(unittest.TestCase):
                 route_types={"bus": 3, "rail": 2},
             )
 
-    def test_trips_of_one_feed_are_not_taken_for_each_other(self):
-        early = departure(trip="t", trip_start_time="08:00:00")
-        later = {"trip_start_time": "08:10:00"}
-        alert = {"trip": {"trip_id": "t", "start_time": "08:10:00"}}
-        for source, expected in (("gtfs_rt", False), ("onebusaway", True)):
-            other = departure(trip="1_t", tracking_source=source, **later)
-            self.assert_match(expected, alert, [early, other])
-
     def test_station_alert_keeps_a_trip_to_its_own_platform(self):
         alert = {"stop_id": "station", "trip": {"trip_id": "x"}}
         for station_trips, expected in (
@@ -763,6 +755,36 @@ class AlertSensorTests(unittest.TestCase):
             data.update()
             if data.service_alert_url:
                 data.update_alerts()
+
+    def test_similar_ids_in_one_feed_are_different_trips_and_routes(self):
+        row = self.trips.entity[0].trip_update
+        row.trip.trip_id, row.trip.route_id = "1_t", "1_R"
+        elsewhere = self.trips.entity.add(id="other").trip_update
+        elsewhere.stop_time_update.add(stop_id="T").departure.time = (
+            int(NOW.timestamp()) + 600
+        )
+        for trip_id, route_id, selector, expected in (
+            # Only one of them is in the feed, so the alert means that one.
+            ("x", "Q", {"trip": {"trip_id": "t"}}, 1),
+            ("x", "Q", {"route_id": "R"}, 1),
+            ("t", "Q", {"trip": {"trip_id": "t"}}, 0),
+            ("t", "Q", {"trip": {"trip_id": "1_t"}}, 1),
+            ("x", "R", {"route_id": "R"}, 0),
+            ("x", "R", {"route_id": "1_R"}, 1),
+        ):
+            elsewhere.trip.trip_id, elsewhere.trip.route_id = trip_id, route_id
+            alerts = message()
+            add_alert(alerts, **selector)
+            for route in ("1_R", ""):
+                with self.subTest(trip=trip_id, route=route_id, sel=selector, on=route):
+                    sensor = self.sensor()
+                    sensor._route = route
+                    if not route:
+                        sensor.data._monitored_departures = [("", "S")]
+                    self.update(sensor.data, alerts)
+                    attrs = sensor.extra_state_attributes
+                    self.assertEqual(len(attrs["Upcoming departures"]), 1)
+                    self.assertEqual(len(attrs["Service alerts"]), expected)
 
     def test_departures_do_not_wait_for_alerts(self):
         for url in (ALERT_URL, None):

@@ -12,7 +12,6 @@ from dataclasses import dataclass, replace
 from google.transit import gtfs_realtime_pb2
 
 from .realtime import (
-    TRACKING_SOURCE_GTFS_RT,
     IdIndex,
     effective_trip,
     normalize_prefixed_id,
@@ -88,18 +87,27 @@ class RemovedTrip:
     _direction_id: int | None = None
 
 
-def build_removed_trips(feed, vehicles=None) -> list[RemovedTrip]:
+class RemovedTrips(list):
+    """The removed trips in a feed, with all the trip and route IDs it uses."""
+
+    trip_ids = route_ids = frozenset()
+
+
+def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
     """Return the trips a TripUpdates feed takes away from riders.
 
     DELETED trips are left out: GTFS-realtime says not to tell riders about them.
     As for departures, a stop has to be identified by its stop_id, and the
     ``vehicles`` index supplies the route when a trip omits it.
     """
-    removed = []
+    removed = RemovedTrips()
+    trip_ids, route_ids = set(), set()
     for entity in feed.entity:
         if entity.is_deleted or not entity.HasField("trip_update"):
             continue
         trip = effective_trip(entity.trip_update)
+        trip_ids.update((trip.trip_id, entity.trip_update.trip.trip_id))
+        route_ids.add(trip.route_id)
         stops = entity.trip_update.stop_time_update
         cancelled = trip.schedule_relationship == trip.CANCELED
         if trip.schedule_relationship == trip.DELETED:
@@ -125,6 +133,7 @@ def build_removed_trips(feed, vehicles=None) -> list[RemovedTrip]:
                     trip.direction_id if trip.HasField("direction_id") else None,
                 )
             )
+    removed.trip_ids, removed.route_ids = frozenset(trip_ids), frozenset(route_ids)
     return removed
 
 
@@ -176,6 +185,7 @@ def matching_alerts(
     ``station_trips`` does for all platforms of the station.
     ``route_types`` and ``route_agencies`` map its routes to their GTFS mode and
     agency, and ``trip_directions`` its trips to their direction.
+    ``removed_trips`` come from ``build_removed_trips``.
     """
     active = [alert for alert in alerts if alert.active_until(now) is not None]
     if not active:
@@ -214,7 +224,19 @@ def matching_alerts(
         here = route_directions.lookup(route)
         return not (directions and here and directions.isdisjoint(here))
 
-    same_route = route_directions.same
+    # The agency's own feed, like its schedule, has different IDs for different things.
+    feed_routes = getattr(removed_trips, "route_ids", frozenset())
+    feed_trips = getattr(removed_trips, "trip_ids", frozenset())
+
+    def same_route(left: str | None, right: str | None) -> bool:
+        return route_directions.same(left, right) and (
+            left == right or not {left, right} <= feed_routes
+        )
+
+    def same_trip(left: str | None, right: str | None) -> bool:
+        return stop_trips.same(left, right) and (
+            left == right or not {left, right} <= feed_trips
+        )
 
     if route_id:
         routes = {route_id}
@@ -327,19 +349,6 @@ def matching_alerts(
             return True
         directions = directions_of(reports)
         return any(serves_route(route, directions) for route in trip_routes)
-
-    # The agency's own feed, like its schedule, uses different IDs for different trips.
-    feed_trips = {removed.trip_id for removed in removed_trips} | {
-        report.trip_id
-        for detail in departures
-        for report in detail._reports or (detail,)
-        if report.tracking_source == TRACKING_SOURCE_GTFS_RT
-    }
-
-    def same_trip(left: str, right: str | None) -> bool:
-        return stop_trips.same(left, right) and (
-            left == right or not {left, right} <= feed_trips
-        )
 
     def is_on_another_route(selector: AlertSelector, reports) -> bool:
         """Return whether the schedule has the trip on a route the alert does not name."""
