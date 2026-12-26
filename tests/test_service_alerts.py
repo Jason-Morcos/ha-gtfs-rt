@@ -610,6 +610,16 @@ class AlertMatchingTests(unittest.TestCase):
             alert = {"trip": {"trip_id": "t", "start_date": date}}
             self.assert_match(expected, alert, here, route="1_R", removed_trips=feed)
 
+    def test_update_without_a_route_does_not_hide_an_alert_for_another_trip(self):
+        updates = message()
+        trip = updates.entity.add(id="t").trip_update.trip
+        trip.trip_id, trip.route_id = "t", "R"
+        updates.entity.add(id="x").trip_update.trip.trip_id = "x"
+        removed = ALERTS.build_removed_trips(updates)
+        for trip_id, expected in (("t", True), ("x", False)):
+            selector = {"trip": {"trip_id": trip_id}}
+            self.assert_match(expected, selector, [departure()], removed_trips=removed)
+
     def test_undated_original_of_a_duplicate_is_not_a_run(self):
         updates = message()
         trip = updates.entity.add(id="t").trip_update.trip

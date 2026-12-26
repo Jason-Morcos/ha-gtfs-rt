@@ -423,6 +423,8 @@ def matching_alerts(
 
     def is_on_another_route(selector: AlertSelector, reports) -> bool:
         """Return whether the trip is known to be on a route the alert does not name."""
+        if not selector.route_id:
+            return False
         in_feed = {report.route_id for report in reports} & feed_routes
         if selector.route_id in feed_routes and in_feed and selector.route_id not in in_feed:
             return True
