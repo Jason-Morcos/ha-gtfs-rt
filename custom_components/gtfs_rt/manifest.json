@@ -10,6 +10,6 @@
     "config_flow": true,
     "version": "1.6.1",
     "requirements": [
-        "gtfs-realtime-bindings==2.2.0"
+        "gtfs-realtime-bindings==3.0.0"
     ]
 }

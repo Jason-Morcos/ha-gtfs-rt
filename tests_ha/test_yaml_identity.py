@@ -1,7 +1,7 @@
 """YAML feeds without a namespace keep their identity across setting changes."""
 
 import pytest
-from tests_ha.compat import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 
