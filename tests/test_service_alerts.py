@@ -642,6 +642,39 @@ class AlertMatchingTests(unittest.TestCase):
             stop_trips={"t": "S7"}, route_directions={"S7": None},
         )
 
+    def test_public_route_name_does_not_prove_that_a_trip_is_on_another_route(self):
+        updates = message()
+        updates.entity.add(id="t").trip_update.trip.trip_id = "t"
+        trip = updates.entity.add(id="x").trip_update.trip
+        trip.trip_id, trip.route_id = "x", "7"
+        other = updates.entity.add(id="y").trip_update.trip
+        other.trip_id, other.route_id = "y", "R"
+        self.assert_match(
+            True,
+            {"trip": {"trip_id": "t", "route_id": "R"}},
+            [departure("7", tracking_source=REALTIME.TRACKING_SOURCE_TRANSIT_APP)],
+            removed_trips=ALERTS.build_removed_trips(updates),
+        )
+
+    def test_mass_cancellation_costs_little_unless_an_alert_names_the_trips(self):
+        updates = message()
+        for index in range(50):
+            trip = updates.entity.add(id=str(index)).trip_update.trip
+            trip.trip_id, trip.route_id = str(index), f"R{index}"
+            trip.schedule_relationship = trip.CANCELED
+        removed = ALERTS.build_removed_trips(updates)
+        context = {
+            "removed_trips": removed, "route_directions": {f"R{i}": None for i in range(50)}
+        }
+        for selector, placed in (
+            ({"agency_id": "A"}, 0),
+            ({"trip": {"trip_id": "7"}}, 1),
+            ({"trip": {"route_id": "R7", "start_date": "20260403"}}, 50),
+        ):
+            with patch.object(ALERTS, "_place_removed", wraps=ALERTS._place_removed) as place:
+                self.assert_match(placed < 50, selector, **context)
+            self.assertEqual(place.call_count, placed)
+
     def test_undated_original_of_a_duplicate_is_not_a_run(self):
         updates = message()
         trip = updates.entity.add(id="t").trip_update.trip

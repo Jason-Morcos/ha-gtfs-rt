@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from google.transit import gtfs_realtime_pb2
 
 from .realtime import (
+    TRACKING_SOURCE_TRANSIT_APP,
     IdIndex,
     effective_trip,
     normalize_prefixed_id,
@@ -313,7 +314,20 @@ def matching_alerts(
         # A suspended route has alerts but no departures, so also use the schedule.
         routes = {route for reports, _ in trips for route in routes_of(reports)}
         routes.update(route_directions)
+    # A disruption can cancel thousands of trips. Few matter: those that an alert
+    # may name, and those that show that another route comes to this stop.
+    named_trips = {
+        normalize_prefixed_id(item.trip_id)
+        for alert in active for item in alert.selectors
+        if item.names_trip and (not item.stop_id or item.stop_id in stop_ids)
+    }
     for removed in removed_trips:
+        if not (
+            "" in named_trips
+            or stop_id in removed.stop_ids
+            or (named_trips and normalize_prefixed_id(removed.trip_id) in named_trips)
+        ):
+            continue
         route = removed.route_id
         if not route_directions.knows(route):
             route = stop_trips.lookup(removed.trip_id) or route
@@ -442,9 +456,11 @@ def matching_alerts(
         """Return whether the trip is known to be on a route the alert does not name."""
         if not selector.route_id:
             return False
-        in_feed = routes_in_feed(reports) or (
-            {report.route_id for report in reports} & feed_routes
-        )
+        # Transit may give the public name of a route, which can be another's ID.
+        in_feed = routes_in_feed(reports) or feed_routes & {
+            report.route_id for report in reports
+            if getattr(report, "tracking_source", None) != TRACKING_SOURCE_TRANSIT_APP
+        }
         if selector.route_id in feed_routes and in_feed and selector.route_id not in in_feed:
             return True
         scheduled = scheduled_routes(reports)
