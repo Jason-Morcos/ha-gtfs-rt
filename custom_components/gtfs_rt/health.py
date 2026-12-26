@@ -433,7 +433,7 @@ class StaticScheduleValidator:
         trip_directions: dict[str, int] = {}
         other_trip_routes: dict[str, str] = {}
 
-        route_ids = {}
+        route_ids = IdIndex()
         with archive.open("routes.txt") as route_file:
             for row in csv.DictReader(io.TextIOWrapper(route_file, "utf-8-sig")):
                 route_id = row["route_id"]
@@ -554,7 +554,7 @@ class StaticScheduleValidator:
         # Trips whose IDs differ from one here at most by an agency prefix.
         here = {trip_id for trips in self._stop_trips.values() for trip_id in trips}
         similar = {normalize_prefixed_id(trip_id) for trip_id in here}
-        others = {
+        others = IdIndex({
             trip_id: route_id
             for trip_routes in (
                 ((trip_id, route_id) for trip_id, (route_id, _) in trip_to_route_service.items()),
@@ -562,7 +562,7 @@ class StaticScheduleValidator:
             )
             for trip_id, route_id in trip_routes
             if normalize_prefixed_id(trip_id) in similar
-        }
+        })
         self._trip_directions = IdIndex(trip_directions, others)
         for trips in self._stop_trips.values():
             trips.others = others

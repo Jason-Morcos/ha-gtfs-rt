@@ -412,6 +412,15 @@ def matching_alerts(
         candidates = trips
         if selector.trip_id:
             candidates = trips_by_id.get(normalize_prefixed_id(selector.trip_id), ())
+        wanted = (selector.trip_start_date, selector.trip_start_time)
+
+        def may_run(trip_id) -> bool:
+            """Return whether the feed has a run of this trip that the alert may mean."""
+            return any(
+                all(not (one and other) or one == other for one, other in zip(wanted, run))
+                for run in feed_trips[trip_id]
+            )
+
         # An alert can itself say that a removed trip concerns this sensor, but
         # its route alone does not outweigh a schedule without the trip.
         names_route_here = selector.route_id and (
@@ -451,7 +460,7 @@ def matching_alerts(
             if (
                 selector.trip_id
                 and not (selector.route_id or selector.stop_id or selector.agency_id)
-                and len(feed_trips.similar(selector.trip_id)) > 1
+                and sum(map(may_run, feed_trips.similar(selector.trip_id))) > 1
             ):
                 return False
         for reports, place in found:

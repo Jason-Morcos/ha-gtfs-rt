@@ -577,6 +577,22 @@ class AlertMatchingTests(unittest.TestCase):
             ):
                 self.assert_match(True, selector, here, route="1_R", removed_trips=feed)
         self.assert_match(True, {"route_id": "R"}, here, route="R", removed_trips=feed)
+        # So does the date, if only one of them runs then.
+        feed = self.feed_with(
+            {**first, "start_date": "20260403"}, {**second, "start_date": "20260404"}
+        )
+        for date, expected in (("20260403", True), ("20260404", False), ("", False)):
+            alert = {"trip": {"trip_id": "t", "start_date": date}}
+            self.assert_match(expected, alert, here, route="1_R", removed_trips=feed)
+
+    def test_stops_share_one_index_of_the_other_ids(self):
+        others = REALTIME.IdIndex({"1_a": "R", "2_a": "Q", "1_b": "R"})
+        stops = [REALTIME.IdIndex({"1_a": "R"}, others), REALTIME.IdIndex({}, others)]
+        for stop in stops:
+            self.assertCountEqual(stop.similar("a"), ["1_a", "2_a"])
+            self.assertEqual(stop.similar("b"), ["1_b"])
+            self.assertIs(stop.others, others)
+            self.assertLessEqual(len(stop._aliases), 1)
 
     def test_agency_settles_which_of_two_similar_trips_is_meant(self):
         trips = [departure("a", "1_t"), departure("b", "2_t")]

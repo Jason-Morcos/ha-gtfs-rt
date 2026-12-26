@@ -290,6 +290,16 @@ class UpstreamFeedTests(unittest.TestCase):
         self.assertEqual(found["08:10:00"].latitude, 5)
         self.assertIsNone(found["08:00:00"])
 
+    def test_report_without_data_does_not_displace_the_assigned_vehicle(self):
+        self.add_trip("t").vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "previous-trip", 5)
+        empty = vehicles.entity.add(id="empty").vehicle
+        empty.trip.trip_id = "t"
+        empty.occupancy_status = empty.NO_DATA_AVAILABLE
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 5)
+
     def test_incomplete_report_may_be_of_a_run_that_only_vehicles_show(self):
         self.add_trip("f", start_time="08:10:00")
         vehicles = pb.FeedMessage()

@@ -106,7 +106,11 @@ class VehicleDetails:
     @property
     def is_useful(self):
         """Return whether this says anything about the vehicle itself."""
-        return bool(self.vehicle_id or self.position or self.occupancy)
+        return bool(
+            self.vehicle_id
+            or self.position
+            or self.occupancy not in (None, "NO_DATA_AVAILABLE")
+        )
 
 
 class VehicleIndex(dict):

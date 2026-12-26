@@ -334,16 +334,21 @@ class IdIndex(dict):
         """Return the known IDs that an unknown one could stand for."""
         if self.knows(key):
             return []
+        # Indexes may share their other IDs, which can be many.
+        if not isinstance(self.others, IdIndex):
+            self.others = IdIndex(self.others)
+        alias = normalize_prefixed_id(key)
+        own, others = (index._by_alias().get(alias, ()) for index in (self, self.others))
+        return [known for known in {*own, *others} if same_id(known, key)]
+
+    def _by_alias(self) -> dict[str, list[str]]:
         # Built on the first miss, once the index has been filled.
         if self._aliases is None:
-            self._aliases = {}
-            for known in self.keys() | self.others.keys():
-                self._aliases.setdefault(normalize_prefixed_id(known), []).append(known)
-        return [
-            known
-            for known in self._aliases.get(normalize_prefixed_id(key), ())
-            if same_id(known, key)
-        ]
+            aliases = {}
+            for known in self:
+                aliases.setdefault(normalize_prefixed_id(known), []).append(known)
+            self._aliases = aliases
+        return self._aliases
 
     def same(self, left: str | None, right: str | None) -> bool:
         """Compare IDs across providers, unless both are known as they are."""
