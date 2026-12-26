@@ -112,6 +112,7 @@ class StaticScheduleValidator:
         self._route_agencies: IdIndex = IdIndex()
         self._route_types: IdIndex = IdIndex()
         self._stop_trips: dict[str, IdIndex] = defaultdict(IdIndex)
+        self._station_trips: dict[str, dict[str, str]] = defaultdict(dict)
         self._route_stop_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._untimed_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._frequency_windows_by_service: dict[tuple[str, str, str], list[FrequencyWindow]] = defaultdict(list)
@@ -344,6 +345,10 @@ class StaticScheduleValidator:
         """Return the trips that serve a stop, with their route."""
         return self._stop_trips.get(stop_id) or IdIndex()
 
+    def get_station_trips(self, stop_id: str) -> dict[str, str]:
+        """Return the trips at any platform of a stop's station, with their route."""
+        return self._station_trips.get(self._stations.get(stop_id), {})
+
     def _can_serve_stale(self, now: dt.datetime) -> bool:
         return (
             self._last_refresh is not None
@@ -396,7 +401,7 @@ class StaticScheduleValidator:
             "_departures_by_service", "_untimed_service_ids", "_frequency_windows_by_service",
             "_calendar", "_calendar_exceptions", "_agency_timezone",
             "_stations", "_directions", "_stop_trips", "_route_types",
-            "_route_agencies", "_trip_directions",
+            "_route_agencies", "_trip_directions", "_station_trips",
         ):
             setattr(self, field, getattr(candidate, field))
 
@@ -419,11 +424,11 @@ class StaticScheduleValidator:
         trip_directions: dict[str, int] = {}
         other_trip_routes: dict[str, str] = {}
 
-        route_ids = set()
+        route_ids = {}
         with archive.open("routes.txt") as route_file:
             for row in csv.DictReader(io.TextIOWrapper(route_file, "utf-8-sig")):
                 route_id = row["route_id"]
-                route_ids.add(route_id)
+                route_ids[route_id] = None
                 if row.get("agency_id"):
                     self._route_agencies[route_id] = row["agency_id"]
                 if (row.get("route_type") or "").strip().isdecimal():
@@ -436,15 +441,23 @@ class StaticScheduleValidator:
                         or route_id
                     )
 
-        self._route_types.others = self._route_agencies.others = frozenset(route_ids)
+        self._route_types.others = self._route_agencies.others = route_ids
 
+        platforms: dict[str, str] = {}
         with archive.open("stops.txt") as stop_file:
             for row in csv.DictReader(io.TextIOWrapper(stop_file, "utf-8-sig")):
                 stop_id = row["stop_id"]
+                if row.get("parent_station"):
+                    platforms[stop_id] = row["parent_station"]
                 if stop_id in self._monitored_stops:
                     self._stop_ids.add(stop_id)
                     if station := row.get("parent_station"):
                         self._stations[stop_id] = station
+
+        stations = set(self._stations.values())
+        platforms = {
+            stop_id: station for stop_id, station in platforms.items() if station in stations
+        }
 
         with archive.open("trips.txt") as trip_file:
             for row in csv.DictReader(io.TextIOWrapper(trip_file, "utf-8-sig")):
@@ -473,14 +486,17 @@ class StaticScheduleValidator:
         with archive.open("stop_times.txt") as stop_time_file:
             for row in csv.DictReader(io.TextIOWrapper(stop_time_file, "utf-8-sig")):
                 trip_id = row["trip_id"]
+                stop_id = row["stop_id"]
                 trip_details = trip_to_route_service.get(trip_id)
+                trip_route = trip_details[0] if trip_details else other_trip_routes.get(trip_id)
+                if stop_id in platforms and trip_route:
+                    self._station_trips[platforms[stop_id]][trip_id] = trip_route
                 if trip_details is None:
                     # Tells which cancellations at the stop are of other routes.
-                    if row["stop_id"] in self._monitored_stops and trip_id in other_trip_routes:
-                        self._stop_trips[row["stop_id"]][trip_id] = other_trip_routes[trip_id]
+                    if stop_id in self._monitored_stops and trip_route:
+                        self._stop_trips[stop_id][trip_id] = trip_route
                     continue
 
-                stop_id = row["stop_id"]
                 departure_value = row.get("departure_time") or row.get("arrival_time")
                 departure_seconds = None
                 if trip_id in frequencies:
@@ -529,12 +545,15 @@ class StaticScheduleValidator:
         # Trips whose IDs differ from one here at most by an agency prefix.
         here = {trip_id for trips in self._stop_trips.values() for trip_id in trips}
         similar = {normalize_prefixed_id(trip_id) for trip_id in here}
-        others = frozenset(
-            trip_id
-            for trip_ids in (trip_to_route_service, other_trip_routes)
-            for trip_id in trip_ids
+        others = {
+            trip_id: route_id
+            for trip_routes in (
+                ((trip_id, route_id) for trip_id, (route_id, _) in trip_to_route_service.items()),
+                other_trip_routes.items(),
+            )
+            for trip_id, route_id in trip_routes
             if normalize_prefixed_id(trip_id) in similar
-        )
+        }
         self._trip_directions = IdIndex(trip_directions, others)
         for trips in self._stop_trips.values():
             trips.others = others

@@ -459,6 +459,7 @@ class PublicTransportData:
             "route_agencies": self._schedule_validator.get_route_agencies(),
             "route_types": self._schedule_validator.get_route_types(),
             "stop_trips": self._schedule_validator.get_stop_trips(stop_id),
+            "station_trips": self._schedule_validator.get_station_trips(stop_id),
         }
 
     def get_departure_error(self, route_id, stop_id):

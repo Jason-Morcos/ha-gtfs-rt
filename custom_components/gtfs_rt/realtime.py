@@ -309,15 +309,15 @@ def effective_trip(trip_update):
 class IdIndex(dict):
     """Values by ID, also found by an ID that another provider has prefixed.
 
-    ``others`` are further IDs that the source of the index knows. Two IDs that it
-    knows are never taken for each other, however similar.
+    ``others`` has further IDs that the source of the index knows, with a value if
+    it helps. Two IDs that it knows are never taken for each other, however similar.
     """
 
     _aliases = None
 
-    def __init__(self, values=(), others=frozenset()):
+    def __init__(self, values=(), others=()):
         super().__init__(values)
-        self.others = others
+        self.others = others if isinstance(others, dict) else dict.fromkeys(others)
 
     def lookup(self, key: str | None):
         """Return the value, or None when the ID is unknown or ambiguous."""
@@ -335,7 +335,7 @@ class IdIndex(dict):
         # Built on the first miss, once the index has been filled.
         if self._aliases is None:
             self._aliases = {}
-            for known in self.keys() | self.others:
+            for known in self.keys() | self.others.keys():
                 self._aliases.setdefault(normalize_prefixed_id(known), []).append(known)
         return [
             known

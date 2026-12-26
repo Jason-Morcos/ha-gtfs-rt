@@ -162,6 +162,7 @@ def matching_alerts(
     station_id: str | None = None,
     route_directions=None,
     stop_trips=None,
+    station_trips=None,
     route_types=None,
     route_agencies=None,
     trip_directions=None,
@@ -171,7 +172,8 @@ def matching_alerts(
 
     ``route_directions`` maps each route the static schedule has at this stop to
     its directions there, or to None when the schedule does not say, and
-    ``stop_trips`` maps each trip it has at this stop to its route.
+    ``stop_trips`` maps each trip it has at this stop to its route, as
+    ``station_trips`` does for all platforms of the station.
     ``route_types`` and ``route_agencies`` map its routes to their GTFS mode and
     agency, and ``trip_directions`` its trips to their direction.
     """
@@ -269,32 +271,31 @@ def matching_alerts(
             )
         )
 
+    def trips_at(selector: AlertSelector):
+        """Return the scheduled trips at the stop or station an alert names."""
+        return stop_trips if selector.stop_id == stop_id else station_trips or stop_trips
+
     def is_ambiguous_route(selector: AlertSelector) -> bool:
         """Return whether several known routes could be the one an alert means."""
         known = route_directions.similar(selector.route_id)
         if selector.stop_id:
-            here = {*stop_trips.values(), *route_directions}
+            here = {*trips_at(selector).values(), *route_directions}
             known = [route for route in known if route in here]
         return len([route for route in known if fits_route(selector, route)]) > 1
 
     def similar_trips(selector: AlertSelector) -> list[str]:
         """Return the known trips that could be the one an alert means."""
-        known = stop_trips.similar(selector.trip_id)
-        if not (
-            selector.agency_id
-            or selector.stop_id
-            or (selector.route_id and not is_ambiguous_route(selector))
-        ):
-            return known
-        # The rest of the alert says that it means one here.
-        return [
-            trip for trip in known
-            if trip in stop_trips
-            and (not selector.route_id or same_route(selector.route_id, stop_trips[trip]))
-            and fits_route(
-                selector, stop_trips[trip], {trip_directions.lookup(trip)} - {None}
-            )
-        ]
+        found = []
+        for trip in stop_trips.similar(selector.trip_id):
+            route = stop_trips.get(trip) or stop_trips.others.get(trip)
+            if (
+                (selector.stop_id and trip not in trips_at(selector))
+                or (selector.route_id and route and not same_route(selector.route_id, route))
+                or not fits_route(selector, route, {trip_directions.lookup(trip)} - {None})
+            ):
+                continue
+            found.append(trip)
+        return found
 
     def routes_for(selector: AlertSelector, reports) -> set[str]:
         # Departures of a configured route are on it, whatever a provider calls it.

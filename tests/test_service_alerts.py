@@ -252,6 +252,37 @@ class AlertMatchingTests(unittest.TestCase):
                     route_agencies=agencies,
                 )
 
+    def test_agency_settles_a_trip_only_if_it_runs_one_of_them(self):
+        for agency, expected in (("A", False), ("B", True)):
+            trips = ALERTS.IdIndex({"1_t": "r"}, {"1_t": "r", "2_t": "q"})
+            self.assert_match(
+                expected,
+                {"agency_id": "A", "trip": {"trip_id": "t"}},
+                [departure("r", "1_t")],
+                stop_trips=trips,
+                route_agencies={"r": "A", "q": agency},
+            )
+
+    def test_station_does_not_settle_an_id_for_each_platform(self):
+        for elsewhere, expected in (({"2_t": "2_R"}, False), ({}, True)):
+            here = {"1_t": "1_R"}
+            context = {
+                "station_id": "station",
+                "stop_trips": ALERTS.IdIndex(here, {**here, "2_t": "2_R"}),
+                "station_trips": {**here, **elsewhere},
+                "route_directions": ALERTS.IdIndex({"1_R": None}, {"1_R", "2_R"}),
+            }
+            for route in ("1_R", ""):
+                for alert in ({"route_id": "R"}, {"trip": {"trip_id": "t"}}):
+                    for stop, match in (("station", expected), ("S", True)):
+                        self.assert_match(
+                            match,
+                            {**alert, "stop_id": stop},
+                            [departure("1_R", "1_t")],
+                            route=route,
+                            **context,
+                        )
+
     def test_ambiguous_route_does_not_settle_an_ambiguous_trip(self):
         known = frozenset({"1_R", "2_R"})
         context = {
@@ -819,11 +850,15 @@ class AlertSensorTests(unittest.TestCase):
         archive = health_fixture.build_archive(
             {
                 "routes.txt": "route_id,route_short_name\nR,1\nQ,2\n",
-                "stops.txt": "stop_id\nS\n",
-                "trips.txt": "route_id,service_id,trip_id\nR,all,r\nQ,all,q\n",
+                "stops.txt": "stop_id,parent_station\nS,station\nT,station\nU,\n",
+                "trips.txt": (
+                    "route_id,service_id,trip_id\n"
+                    "R,all,r\nQ,all,q\nQ,all,t\nQ,all,2_r\n"
+                ),
                 "stop_times.txt": (
                     "trip_id,departure_time,stop_id,stop_sequence\n"
                     "r,08:00:00,S,1\nq,08:00:00,S,1\n"
+                    "t,08:00:00,T,1\n2_r,08:00:00,U,1\n"
                 ),
                 "calendar_dates.txt": "service_id,date,exception_type\nall,20260403,1\n",
             }
@@ -835,6 +870,12 @@ class AlertSensorTests(unittest.TestCase):
         validator._load_schedule_from_bytes(archive)
         validator._last_refresh = NOW
         sensor.data._schedule_validator = validator
+        self.assertEqual(
+            validator.get_station_trips("S"), {"r": "R", "q": "Q", "t": "Q"}
+        )
+        trips = validator.get_stop_trips("S")
+        self.assertEqual(trips, {"r": "R", "q": "Q"})
+        self.assertEqual(trips.others["2_r"], "Q")
         for trip_id, expected in (("q", 0), ("r", 1)):
             feed = message()
             trip = feed.entity.add(id="x").trip_update.trip
@@ -875,7 +916,7 @@ class AlertSensorTests(unittest.TestCase):
         self.assertIsNone(validator.get_station("T"))
         self.assertEqual(validator.get_route_directions("S"), {"R": {1}, "Q": None})
         self.assertEqual(validator.get_route_directions("T"), {"R": {0}})
-        self.assertEqual(validator.get_route_directions("T").others, {"R", "Q"})
+        self.assertEqual(validator.get_route_directions("T").others.keys(), {"R", "Q"})
         self.assertEqual(validator.get_route_agencies(), {"R": "A"})
         self.assertEqual(validator.get_route_types(), {"R": 3})
         self.assertEqual(validator.get_stop_trips("S"), {"r": "R", "q": "Q"})
