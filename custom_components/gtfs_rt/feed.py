@@ -110,9 +110,7 @@ class VehicleIndex(dict):
     def __init__(self, feed):
         super().__init__()
         self._trip_instances = {}
-        self._by_trip = {}
         self._by_trip_id = {}
-        self._by_vehicle_id = {}
         for entity in feed.entity:
             if entity.is_deleted or not entity.HasField("vehicle"):
                 continue
@@ -141,10 +139,6 @@ class VehicleIndex(dict):
             if not row.trip.trip_id:
                 continue
             key = trip_key(row.trip)
-            if value.vehicle_id:
-                self._by_vehicle_id.setdefault(value.vehicle_id, []).append((key, value))
-            previous = self._by_trip.get(key, value)
-            self._by_trip[key] = value if previous == value else None
             self._by_trip_id.setdefault(row.trip.trip_id, set()).add((key, value))
         for trip_id, reports in self._by_trip_id.items():
             if len(reports) == 1:
@@ -159,45 +153,36 @@ class VehicleIndex(dict):
             if trip.trip_id:
                 self._trip_instances.setdefault(trip.trip_id, set()).add(trip_key(trip))
 
+    def _reports(self, trip):
+        """Return the best evidence about a trip, as (key, vehicle) reports.
+
+        Reports of another run never count. Those that leave something out that
+        is known about the run count only when no report has all of it.
+        """
+        key = trip_key(trip)
+        fitting = {
+            report for report in self._by_trip_id.get(trip.trip_id, ())
+            if not _conflicts(key, report[0])
+        }
+        return {report for report in fitting if _agrees(key, report[0])} or fitting
+
     def for_trip(self, trip, vehicle_id=None):
         """Return the vehicle on a trip, preferring the one the trip names."""
-        if not trip.trip_id:
-            return None
         key = trip_key(trip)
+        reports = self._reports(trip)
         # The named vehicle wins only if it reports this trip: it may still be
         # finishing another one, or several vehicles may share this trip ID.
         named = {
-            (observed_key, value)
-            for observed_key, value in self._by_vehicle_id.get(vehicle_id, ())
-            if observed_key[0] == trip.trip_id and not _conflicts(key, observed_key)
+            report for report in reports
+            if vehicle_id and report[1].vehicle_id == vehicle_id
         }
-        # When it leaves out which run it is on, an exact report of this run is
-        # better evidence, and it cannot be told apart between several runs.
-        agreeing = {
-            item for item in named if _agrees(key, item[0])
-        }
-        if agreeing or (any(key[1:]) and key in self._by_trip):
-            named = agreeing
-        if len(named) == 1:
-            observed_key, value = named.pop()
-            if not self._is_ambiguous(trip.trip_id, observed_key):
-                return value
-        if key in self._by_trip:
-            value = self._by_trip[key]
-            if value is None:
-                return None
-            observed_key = key
-        else:
-            # A known conflicting service instance cannot lend position or route,
-            # nor hide the only report that fits.
-            fitting = [
-                report for report in self._by_trip_id.get(trip.trip_id, ())
-                if not _conflicts(key, report[0])
-            ]
-            if len(fitting) != 1:
-                return None
-            observed_key, value = fitting[0]
-        return None if self._is_ambiguous(trip.trip_id, observed_key) else value
+        exact = {report for report in reports if report[0] == key}
+        for candidates in (named, exact, reports):
+            if len(candidates) == 1:
+                (observed_key, value), = candidates
+                if not self._is_ambiguous(trip.trip_id, observed_key):
+                    return value
+        return None
 
     def is_unresolved(self, trip, vehicle_id):
         """Return whether only vehicles other than this one report the trip.
@@ -205,15 +190,9 @@ class VehicleIndex(dict):
         Then the vehicle is known to be elsewhere, unlike when nothing reports
         the trip or this vehicle does without saying which run it is on.
         """
-        key = trip_key(trip)
-        fitting = [
-            report for report in self._by_trip_id.get(trip.trip_id, ())
-            if not _conflicts(key, report[0])
-        ]
-        # Reports that leave out the run count only when none identifies it.
-        fitting = [report for report in fitting if _agrees(key, report[0])] or fitting
-        return bool(fitting) and all(
-            value.vehicle_id != vehicle_id for _, value in fitting
+        reports = self._reports(trip)
+        return bool(reports) and all(
+            value.vehicle_id != vehicle_id for _, value in reports
         )
 
     def _is_ambiguous(self, trip_id, observed_key):

@@ -180,10 +180,10 @@ identified by `stop_id`, as for departures.
 An alert for your route at other stops only is not shown. Set
 `static_schedule_url` as well to match alerts published for a whole station, to
 hide alerts for a direction your stop does not serve, and to show route alerts on
-a sensor without a `route` while that route has no departures. Alerts that name
-only a type of service, such as all buses, are ignored. One that names a stop and
-a type of service is hidden only when the static schedule shows that your routes
-are of another type. In a feed that covers
+a sensor without a `route` while that route has no departures. Alerts for a
+whole type of service, such as all buses, appear only when the static schedule
+shows that your route is of that type. One that also names a stop is hidden only
+when the schedule shows that your routes are of another type. In a feed that covers
 several agencies, an alert for one whole agency also needs the static schedule to
 be kept off the other agencies' routes.
 

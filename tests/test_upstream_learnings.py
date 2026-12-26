@@ -275,6 +275,15 @@ class UpstreamFeedTests(unittest.TestCase):
         details = self.refresh_with_vehicles(vehicles)["R"]["S"]
         self.assertEqual([detail.position for detail in details], [None, None])
 
+    def test_named_vehicle_that_omits_the_date_loses_to_a_confirmed_run(self):
+        self.add_trip("f", start_date="20260403").vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "f", 5)
+        row = self.add_vehicle(vehicles, "actual", "f", 1, start_time="08:00:00")
+        row.trip.start_date = "20260403"
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 1)
+
     def test_vehicle_outage_does_not_break_trips_and_recovery_clears_status(self):
         self.add_trip()
         self.data._vehicle_position_url = "https://example.org/vehicles"

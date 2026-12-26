@@ -206,6 +206,27 @@ class AlertMatchingTests(unittest.TestCase):
                 False, {**trip, "route_id": "R"}, route="R", stop_trips={"z": "R"}, **context
             )
 
+    def test_station_alert_places_a_trip_that_the_schedule_lacks(self):
+        alert = {"stop_id": "station", "trip": {"trip_id": "x"}}
+        context = {"station_id": "station", "stop_trips": {"z": "R"}}
+        for route, configured, serving, expected in (
+            ("", "R", "R", True),
+            ("R", "R", "R", True),
+            ("", "", "R", True),
+            ("R", "", "R", True),
+            # The trip's route uses another platform of the station.
+            ("Q", "", "R", False),
+            ("Q", "R", "R", False),
+        ):
+            self.assert_match(
+                expected,
+                alert,
+                route=configured,
+                removed_trips=self.removed(route=route),
+                route_directions={serving: None},
+                **context,
+            )
+
     def test_cancelled_trip_id_may_be_prefixed(self):
         feed = message()
         trip = feed.entity.add(id="x").trip_update.trip
@@ -278,6 +299,16 @@ class AlertMatchingTests(unittest.TestCase):
         for direction, expected in ((0, False), (1, True)):
             trip = {"trip": {"trip_id": "t", "direction_id": direction}}
             self.assert_match(expected, trip, [departure("bus")], **context)
+
+    def test_whole_mode_needs_a_schedule_that_confirms_it(self):
+        known = {"route_types": {"R": 3, "Q": 2}, "route_agencies": {"R": "1", "Q": "1"}}
+        for selector in ({"route_type": 3}, {"route_type": 3, "agency_id": "1"}):
+            self.assert_match(True, selector, route="R", **known)
+            self.assert_match(False, selector, route="Q", **known)
+            self.assert_match(False, selector, route="R")
+        self.assert_match(False, {"route_type": 9999}, route="R", **known)
+        other = {"route_type": 3, "agency_id": "2"}
+        self.assert_match(False, other, route="R", **known)
 
     def test_mode_restricts_a_stop_alert_when_the_schedule_knows_it(self):
         bus = {"stop_id": "S", "route_type": 3}

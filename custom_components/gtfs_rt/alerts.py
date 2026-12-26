@@ -31,6 +31,10 @@ class AlertSelector:
     trip_start_time: str = ""
 
     @property
+    def names_place(self) -> bool:
+        return bool(self.route_id or self.stop_id or self.names_trip)
+
+    @property
     def names_trip(self) -> bool:
         return bool(self.trip_id or self.trip_start_date or self.trip_start_time)
 
@@ -198,7 +202,11 @@ def matching_alerts(
         mode = _basic_mode(route_types.lookup(route))
         directions = route_directions.lookup(route)
         wanted_mode = _basic_mode(selector.route_type)
-        # Hide an alert only when the schedule proves that it is for others.
+        # An alert for a whole mode has to be known to concern this route.
+        if selector.route_type is not None and not selector.names_place:
+            if mode is None or mode != wanted_mode:
+                return False
+        # Hide others only when the schedule proves that they are not for it.
         return not (
             (selector.agency_id and agency and agency != selector.agency_id)
             or (None not in (wanted_mode, mode) and mode != wanted_mode)
@@ -216,23 +224,29 @@ def matching_alerts(
             candidates = trips_by_id.get(normalize_prefixed_id(selector.trip_id), ())
         # An alert can itself say that a removed trip concerns this sensor, but
         # its route alone does not outweigh a schedule without the trip.
-        names_place = selector.stop_id or (
-            selector.route_id
-            and (route_id or any(same_id(route, selector.route_id) for route in routes))
+        names_route_here = selector.route_id and (
+            route_id or any(same_id(route, selector.route_id) for route in routes)
         )
         for reports, place in candidates:
             if not _is_trip(selector, reports, check_route=not route_id):
-                continue
-            if not (
-                place == _HERE
-                or selector.stop_id == stop_id
-                or (place == _UNKNOWN and names_place)
-            ):
                 continue
             # Departures of a configured route are on it, whatever a provider calls it.
             trip_routes = {route_id} if route_id else {
                 report.route_id for report in reports if report.route_id
             } or {selector.route_id}
+            # A station may have platforms for routes that do not come here.
+            at_station = selector.stop_id and (
+                trip_routes == {""}
+                or not routes
+                or any(same_id(known, route) for known in routes for route in trip_routes)
+            )
+            if not (
+                place == _HERE
+                or selector.stop_id == stop_id
+                or at_station
+                or (place == _UNKNOWN and names_route_here)
+            ):
+                continue
             if all(fits_route(selector, route) for route in trip_routes):
                 return True
         return False
@@ -304,13 +318,9 @@ def _selectors(entities):
             trip_start_date=trip.start_date,
             trip_start_time=trip.start_time,
         )
-        # One that only names a mode (all buses) could be about anything here;
-        # one that only names an agency applies to every departure.
-        if (
-            selector.route_id
-            or selector.stop_id
-            or selector.names_trip
-            or (entity.agency_id and mode is None and direction is None)
+        # A direction means nothing without a route or stop.
+        if selector.names_place or (
+            direction is None and (entity.agency_id or mode is not None)
         ):
             yield selector
 
