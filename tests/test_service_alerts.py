@@ -450,6 +450,29 @@ class AlertMatchingTests(unittest.TestCase):
         alert = {"route_id": "R", "agency_id": "MTASBWY"}
         self.assert_match(False, alert, [departure()], **context)
 
+    def test_agency_does_not_hide_an_upcoming_trip_that_is_not_in_the_schedule(self):
+        context = {"route": "R", "route_agencies": {"R": "MTA NYCT"}, "stop_trips": {"t": "R"}}
+        for trip, expected in (("extra", True), ("1_extra", False)):
+            alert = {"agency_id": "MTASBWY", "trip": {"trip_id": "extra"}}
+            self.assert_match(expected, alert, [departure(trip=trip)], **context)
+
+    def test_start_time_may_leave_out_a_leading_zero(self):
+        for one, other in (("8:05:00", "08:05:00"), ("08:05:00", "8:05:00")):
+            alert = {"trip": {"trip_id": "t", "start_time": one}}
+            here = [departure(trip_start_time=other)]
+            self.assert_match(True, alert, here, route="R")
+            runs = self.feed_with({"trip_id": "t", "start_time": other})
+            self.assert_match(True, alert, [departure()], route="R", removed_trips=runs)
+            alert["trip"]["start_time"] = "8:15:00"
+            self.assert_match(False, alert, here, route="R")
+
+    def test_alerts_for_other_stops_do_not_look_through_the_feed(self):
+        class Unread(list):
+            def __iter__(self):
+                raise AssertionError("not needed")
+
+        self.assert_match(False, {"stop_id": "other"}, removed_trips=Unread([1]))
+
     def feed_with(self, *trips):
         feed = message()
         for trip in trips:

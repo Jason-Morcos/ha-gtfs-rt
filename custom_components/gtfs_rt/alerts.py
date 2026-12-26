@@ -116,7 +116,7 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
         for known in (trip, entity.trip_update.trip):
             direction = known.direction_id if known.HasField("direction_id") else None
             removed.trip_runs.setdefault(known.trip_id, set()).add(
-                (known.start_date, known.start_time, direction)
+                (known.start_date, _padded(known.start_time), direction)
             )
         route_id = trip.route_id
         if not route_id and vehicles is not None:
@@ -138,7 +138,7 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
                     trip.trip_id,
                     route_id,
                     trip.start_date,
-                    trip.start_time,
+                    _padded(trip.start_time),
                     stop_ids,
                     cancelled,
                     trip.direction_id if trip.HasField("direction_id") else None,
@@ -205,7 +205,14 @@ def matching_alerts(
     agency, and ``trip_directions`` its trips to their direction.
     ``removed_trips`` come from ``build_removed_trips``.
     """
-    active = [alert for alert in alerts if alert.active_until(now) is not None]
+    stop_ids = {stop_id, station_id} if station_id else {stop_id}
+    # Most alerts are for other stops, which is quick to tell.
+    active = [
+        alert
+        for alert in alerts
+        if any(not item.stop_id or item.stop_id in stop_ids for item in alert.selectors)
+        and alert.active_until(now) is not None
+    ]
     if not active:
         return []
     route_directions = _index(route_directions)
@@ -215,7 +222,6 @@ def matching_alerts(
     station_trips = _index(station_trips)
     trip_directions = _index(trip_directions)
     agencies = set(route_agencies.values())
-    stop_ids = {stop_id, station_id} if station_id else {stop_id}
     # Each trip is the group of reports that providers made about it.
     trips = [(detail._reports or (detail,), _HERE) for detail in departures]
 
@@ -291,6 +297,7 @@ def matching_alerts(
             if place == _HERE
             for route in routes_of(reports)
         )
+    live_trips = {report.trip_id for reports, _ in trips for report in reports} - {None, ""}
     trips_by_id = {}
     for trip in trips:
         for trip_id in {normalize_prefixed_id(report.trip_id) for report in trip[0]}:
@@ -310,6 +317,7 @@ def matching_alerts(
             selector.stop_id
             or (selector.route_id and selector.route_id == route)
             or (selector.trip_id and stop_trips.knows(selector.trip_id))
+            or selector.trip_id in live_trips
         ):
             agency = None
         directions = directions or route_directions.lookup(route)
@@ -526,13 +534,18 @@ def _selectors(entities):
             agency_id=entity.agency_id,
             trip_id=trip.trip_id,
             trip_start_date=trip.start_date,
-            trip_start_time=trip.start_time,
+            trip_start_time=_padded(trip.start_time),
         )
         # A direction means nothing without a route or stop.
         if selector.names_place or (
             direction is None and (entity.agency_id or mode is not None)
         ):
             yield selector
+
+
+def _padded(time: str) -> str:
+    """Return a GTFS time as HH:MM:SS, as H:MM:SS is valid too."""
+    return time and time.zfill(8)
 
 
 def _index(values) -> IdIndex:
@@ -595,6 +608,7 @@ def _is_trip(
         {getattr(report, field) for report in reports} - {None, ""}
         for field in ("trip_start_date", "trip_start_time")
     ]
+    known[1] = set(map(_padded, known[1]))
     known[0] = known[0] or {
         getattr(report, "_service_date", None) for report in reports
     } - {None}
