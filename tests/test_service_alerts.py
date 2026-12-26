@@ -212,6 +212,31 @@ class AlertMatchingTests(unittest.TestCase):
             alert = {"trip": {"trip_id": "t", "route_id": route}}
             self.assert_match(expected, alert, prefixed, **context)
 
+    def test_routes_that_the_schedule_tells_apart_are_not_aliases(self):
+        here = ALERTS.IdIndex({"2_R": None}, others=frozenset({"R", "2_R"}))
+        bus = [departure("2_R")]
+        for wanted, expected in (("R", False), ("2_R", True)):
+            alert = {"route_id": wanted}
+            self.assert_match(expected, alert, bus, route_directions=here)
+            self.assert_match(expected, alert, route_directions=here)
+            trip = {"trip": {"route_id": wanted, "start_date": "20260403"}}
+            run = [departure("2_R", trip_start_date="20260403")]
+            self.assert_match(expected, trip, run, route_directions=here)
+        both = ALERTS.IdIndex({"R": None}, others=frozenset({"R", "2_R"}))
+        self.assert_match(False, {"route_id": "2_R"}, route="R", route_directions=both)
+        self.assert_match(True, {"route_id": "1_R"}, route="R", route_directions=both)
+
+    def test_agency_settles_which_of_two_similar_trips_is_meant(self):
+        trips = [departure("a", "1_t"), departure("b", "2_t")]
+        context = {
+            "stop_trips": {"1_t": "a", "2_t": "b"},
+            "route_agencies": {"a": "A", "b": "B"},
+        }
+        alert = {"trip": {"trip_id": "t"}}
+        self.assert_match(True, {**alert, "agency_id": "A"}, trips, **context)
+        self.assert_match(False, {**alert, "agency_id": "C"}, trips, **context)
+        self.assert_match(False, alert, trips, **context)
+
     def test_prefixed_trip_on_another_route_does_not_match(self):
         alert = {"trip": {"trip_id": "t", "route_id": "R"}}
         self.assert_match(False, alert, [departure("2_Q", "2_t")])
@@ -689,6 +714,7 @@ class AlertSensorTests(unittest.TestCase):
         self.assertIsNone(validator.get_station("T"))
         self.assertEqual(validator.get_route_directions("S"), {"R": {1}, "Q": None})
         self.assertEqual(validator.get_route_directions("T"), {"R": {0}})
+        self.assertEqual(validator.get_route_directions("T").others, {"R", "Q"})
         self.assertEqual(validator.get_route_agencies(), {"R": "A"})
         self.assertEqual(validator.get_route_types(), {"R": 3})
         self.assertEqual(validator.get_stop_trips("S"), {"r": "R", "q": "Q"})

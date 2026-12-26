@@ -323,11 +323,14 @@ class StaticScheduleValidator:
 
     def get_route_directions(self, stop_id: str) -> IdIndex:
         """Return the monitored routes at a stop, with their directions if known."""
-        return IdIndex({
-            route: None if None in directions else directions
-            for (route, stop), directions in self._directions.items()
-            if stop == stop_id
-        })
+        return IdIndex(
+            {
+                route: None if None in directions else directions
+                for (route, stop), directions in self._directions.items()
+                if stop == stop_id
+            },
+            self._route_types.others,
+        )
 
     def get_route_agencies(self) -> IdIndex:
         """Return the agency of each monitored route that declares one."""
@@ -416,9 +419,11 @@ class StaticScheduleValidator:
         trip_directions: dict[str, int] = {}
         trip_ids: list[str] = []
 
+        route_ids = set()
         with archive.open("routes.txt") as route_file:
             for row in csv.DictReader(io.TextIOWrapper(route_file, "utf-8-sig")):
                 route_id = row["route_id"]
+                route_ids.add(route_id)
                 if "" in self._monitored_routes or route_id in self._monitored_routes:
                     self._route_ids.add(route_id)
                     if row.get("agency_id"):
@@ -430,6 +435,8 @@ class StaticScheduleValidator:
                         or row.get("route_long_name")
                         or route_id
                     )
+
+        self._route_types.others = self._route_agencies.others = frozenset(route_ids)
 
         with archive.open("stops.txt") as stop_file:
             for row in csv.DictReader(io.TextIOWrapper(stop_file, "utf-8-sig")):
@@ -518,7 +525,7 @@ class StaticScheduleValidator:
         for departure_list in self._departures_by_service.values():
             departure_list.sort()
 
-        # Trips elsewhere whose IDs differ from one here only by an agency prefix.
+        # Trips whose IDs differ from one here at most by an agency prefix.
         here = {trip_id for trips in self._stop_trips.values() for trip_id in trips}
         similar = {normalize_prefixed_id(trip_id) for trip_id in here}
         others = frozenset(

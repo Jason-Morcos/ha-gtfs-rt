@@ -309,8 +309,8 @@ def effective_trip(trip_update):
 class IdIndex(dict):
     """Values by ID, also found by an ID that another provider has prefixed.
 
-    ``others`` are IDs known to belong to something that is not in the index, so
-    that they are not taken for a similar one that is.
+    ``others`` are further IDs that the source of the index knows. Two IDs that it
+    knows are never taken for each other, however similar.
     """
 
     _aliases = None
@@ -338,6 +338,13 @@ class IdIndex(dict):
             if same_id(known, key)
         ]
         return self[found[0]] if len(found) == 1 else None
+
+    def same(self, left: str | None, right: str | None) -> bool:
+        """Compare IDs across providers, unless both are known as they are."""
+        return same_id(left, right) and (
+            left == right
+            or not all(key in self or key in self.others for key in (left, right))
+        )
 
 
 def route_id_matches(configured_route: str, observed_route: str | None) -> bool:
