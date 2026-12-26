@@ -226,6 +226,48 @@ class AlertMatchingTests(unittest.TestCase):
         self.assert_match(False, {"route_id": "2_R"}, route="R", route_directions=both)
         self.assert_match(True, {"route_id": "1_R"}, route="R", route_directions=both)
 
+    def test_ambiguous_id_does_not_match_at_each_stop_it_could_mean(self):
+        known = frozenset({"1_7", "2_7"})
+        cancelled = self.removed(route="", trip="7")
+        for here in known:
+            trips = ALERTS.IdIndex({here: "R"}, known)
+            self.assertIsNone(trips.lookup("7"))
+            alert = {"trip": {"trip_id": "7"}}
+            for context in (
+                {"removed_trips": cancelled},
+                {"departures": [departure("R", here)]},
+            ):
+                self.assert_match(False, alert, stop_trips=trips, **context)
+            self.assert_match(
+                True, {**alert, "stop_id": "S"}, [departure("R", here)], stop_trips=trips
+            )
+            routes = ALERTS.IdIndex({here: None}, known)
+            self.assert_match(False, {"route_id": "7"}, route_directions=routes)
+            for settled in ({"stop_id": "S"}, {"agency_id": "A"}):
+                self.assert_match(
+                    True, {"route_id": "7", **settled}, route_directions=routes
+                )
+
+    def test_station_alert_stays_off_the_platform_of_the_other_direction(self):
+        feed = message()
+        update = feed.entity.add(id="x").trip_update
+        update.trip.trip_id, update.trip.route_id = "x", "R"
+        update.trip.schedule_relationship = pb.TripDescriptor.CANCELED
+        update.stop_time_update.add(stop_id="T")
+        alert = {"stop_id": "station", "trip": {"trip_id": "x"}}
+        for here, expected in (({0}, False), ({1}, True), (None, True)):
+            for route in ("R", ""):
+                self.assert_match(
+                    expected,
+                    alert,
+                    route=route,
+                    station_id="station",
+                    removed_trips=ALERTS.build_removed_trips(feed),
+                    route_directions={"R": here},
+                    stop_trips={"z": "R"},
+                    trip_directions={"x": 1},
+                )
+
     def test_agency_settles_which_of_two_similar_trips_is_meant(self):
         trips = [departure("a", "1_t"), departure("b", "2_t")]
         context = {
@@ -251,10 +293,12 @@ class AlertMatchingTests(unittest.TestCase):
             selector = {"trip": {"trip_id": "t", "start_time": start}}
             self.assert_match(expected, selector, [merged])
 
-    def removed(self, *skipped, relationship=pb.TripDescriptor.CANCELED, route="R"):
+    def removed(
+        self, *skipped, relationship=pb.TripDescriptor.CANCELED, route="R", trip="x"
+    ):
         feed = message()
         update = feed.entity.add(id="x").trip_update
-        update.trip.trip_id, update.trip.route_id = "x", route
+        update.trip.trip_id, update.trip.route_id = trip, route
         update.trip.schedule_relationship = relationship
         for stop in skipped:
             update.stop_time_update.add(

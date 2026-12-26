@@ -256,14 +256,34 @@ def matching_alerts(
         # Departures of a configured route are on it, whatever a provider calls it.
         return {route_id} if route_id else routes_of(reports) or {selector.route_id}
 
-    def fits_trip(selector: AlertSelector, reports) -> bool:
-        directions = {report._direction_id for report in reports} - {None} or {
+    def directions_of(reports) -> set[int]:
+        return {report._direction_id for report in reports} - {None} or {
             trip_directions.lookup(report.trip_id) for report in reports
         } - {None}
+
+    def fits_trip(selector: AlertSelector, reports) -> bool:
+        directions = directions_of(reports)
         return all(
             fits_route(selector, route, directions)
             for route in routes_for(selector, reports)
         )
+
+    def may_come_here(selector: AlertSelector, reports) -> bool:
+        """Return whether a trip at this station may use this stop.
+
+        Other platforms may have routes, or directions, that do not come here.
+        """
+        trip_routes = routes_for(selector, reports)
+        if trip_routes == {""} or not routes:
+            return True
+        directions = directions_of(reports)
+        for route in trip_routes:
+            here = route_directions.lookup(route)
+            if any(same_route(known, route) for known in routes) and not (
+                directions and here and directions.isdisjoint(here)
+            ):
+                return True
+        return False
 
     def matches_trip(selector: AlertSelector) -> bool:
         """Return whether one trip satisfies the whole selector."""
@@ -298,20 +318,16 @@ def matching_alerts(
             report.trip_id for reports, _ in found for report in reports
             if stop_trips.same(selector.trip_id, report.trip_id)
         }
+        if not (selector.agency_id or selector.route_id or selector.stop_id):
+            # Nothing else says that it means the one here, not one elsewhere.
+            ids.update(stop_trips.similar(selector.trip_id))
         if len(ids) > 1 and selector.trip_id not in ids:
             return False
         for reports, place in found:
-            trip_routes = routes_for(selector, reports)
-            # A station may have platforms for routes that do not come here.
-            at_station = selector.stop_id and (
-                trip_routes == {""}
-                or not routes
-                or any(same_route(known, route) for known in routes for route in trip_routes)
-            )
             if (
                 place == _HERE
                 or selector.stop_id == stop_id
-                or at_station
+                or (selector.stop_id and may_come_here(selector, reports))
                 or (place == _UNKNOWN and names_route_here)
             ):
                 return True
@@ -330,6 +346,10 @@ def matching_alerts(
             return matches_trip(selector)
         candidates = routes or {None}
         if selector.route_id and not route_id:
+            if not (selector.agency_id or selector.stop_id) and (
+                len(route_directions.similar(selector.route_id)) > 1
+            ):
+                return False  # It could be another agency's route.
             candidates = {r for r in routes if same_route(r, selector.route_id)}
             # Without a configured route, any route at an affected stop counts. A
             # station's other platforms may have routes that do not come here.

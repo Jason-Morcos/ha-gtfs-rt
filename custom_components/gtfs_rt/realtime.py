@@ -325,19 +325,23 @@ class IdIndex(dict):
             return None
         if key in self:
             return self[key]
-        if key in self.others:
-            return None
+        found = self.similar(key)
+        return self.get(found[0]) if len(found) == 1 else None
+
+    def similar(self, key: str) -> list[str]:
+        """Return the known IDs that an unknown one could stand for."""
+        if key in self or key in self.others:
+            return []
         # Built on the first miss, once the index has been filled.
         if self._aliases is None:
             self._aliases = {}
-            for known in self:
+            for known in self.keys() | self.others:
                 self._aliases.setdefault(normalize_prefixed_id(known), []).append(known)
-        found = [
+        return [
             known
             for known in self._aliases.get(normalize_prefixed_id(key), ())
             if same_id(known, key)
         ]
-        return self[found[0]] if len(found) == 1 else None
 
     def same(self, left: str | None, right: str | None) -> bool:
         """Compare IDs across providers, unless both are known as they are."""

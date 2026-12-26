@@ -314,7 +314,7 @@ class StaticScheduleValidator:
         )
 
     def get_trip_directions(self) -> IdIndex:
-        """Return the direction of each trip at a monitored stop that has one."""
+        """Return the direction of each trip on a monitored route that has one."""
         return self._trip_directions
 
     def get_station(self, stop_id: str) -> str | None:
@@ -496,8 +496,6 @@ class StaticScheduleValidator:
                     continue
                 self._directions[(route_id, stop_id)].add(trip_directions.get(trip_id))
                 self._stop_trips[stop_id][trip_id] = route_id
-                if trip_id in trip_directions:
-                    self._trip_directions[trip_id] = trip_directions[trip_id]
                 if not departure_value:
                     self._untimed_service_ids[(route_id, stop_id)].add(service_id)
                     continue
@@ -531,7 +529,7 @@ class StaticScheduleValidator:
         others = frozenset(
             trip_id for trip_id in trip_ids if normalize_prefixed_id(trip_id) in similar
         )
-        self._trip_directions.others = others
+        self._trip_directions = IdIndex(trip_directions, others)
         for trips in self._stop_trips.values():
             trips.others = others
 
