@@ -183,6 +183,7 @@ def matching_alerts(
     route_agencies = _index(route_agencies)
     route_types = _index(route_types)
     stop_trips = _index(stop_trips)
+    station_trips = _index(station_trips)
     trip_directions = _index(trip_directions)
     stop_ids = {stop_id, station_id} if station_id else {stop_id}
     # Each trip is the group of reports that providers made about it.
@@ -312,11 +313,14 @@ def matching_alerts(
 
         Other platforms may have trips, routes or directions that do not come here.
         """
-        if any(
-            report.trip_id in (station_trips or ()) and report.trip_id not in stop_trips
-            for report in reports
-        ):
-            return False
+        for report in reports:
+            trip_id = report.trip_id
+            if trip_id in station_trips or stop_trips.knows(trip_id):
+                scheduled = {trip_id} & station_trips.keys()
+            else:
+                scheduled = station_trips.similar(trip_id)
+            if scheduled and not any(trip in stop_trips for trip in scheduled):
+                return False
         trip_routes = routes_for(selector, reports)
         if trip_routes == {""} or not routes:
             return True

@@ -155,8 +155,9 @@ Each sensor also exposes `Upcoming departures`, a list of up to ten upcoming tri
 With `service_alert_url` set, each sensor gets a `Service alerts` attribute: a
 list of the alerts active now for its stop, route or upcoming trips, or for the
 whole agency. It is empty when there are none and `null` while the alerts feed
-cannot be loaded. A failed alerts feed never affects departures or availability,
-and alerts are not recorded in history. Home Assistant hides all attributes of an
+cannot be loaded. The alerts feed is loaded in the background, so a slow or failed
+one never affects departures or availability, and new alerts show on the sensor's
+next update. Alerts are not recorded in history. Home Assistant hides all attributes of an
 unavailable sensor, so alerts are not shown while the sensor's departures cannot
 be loaded. The configured `headers` are sent to this feed too.
 

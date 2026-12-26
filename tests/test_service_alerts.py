@@ -296,7 +296,12 @@ class AlertMatchingTests(unittest.TestCase):
 
     def test_station_alert_keeps_a_trip_to_its_own_platform(self):
         alert = {"stop_id": "station", "trip": {"trip_id": "x"}}
-        for station_trips, expected in (({"x": "R", "z": "R"}, False), ({"z": "R"}, True)):
+        for station_trips, expected in (
+            ({"x": "R", "z": "R"}, False),
+            # Another provider's prefix does not make it a different trip.
+            ({"1_x": "R", "z": "R"}, False),
+            ({"z": "R"}, True),
+        ):
             for route in ("R", ""):
                 self.assert_match(
                     expected,
@@ -737,6 +742,25 @@ class AlertSensorTests(unittest.TestCase):
 
         with patch.object(SENSOR.requests, "get", side_effect=get):
             data.update()
+            if data.service_alert_url:
+                data.update_alerts()
+
+    def test_departures_do_not_wait_for_alerts(self):
+        for url in (ALERT_URL, None):
+            sensor = self.sensor(url)
+            sensor.hass.add_job = Mock()
+            with patch.object(
+                SENSOR.requests,
+                "get",
+                return_value=Mock(content=self.trips.SerializeToString()),
+            ) as get:
+                sensor.update()
+            self.assertEqual(
+                [call.args[0] for call in get.call_args_list], ["https://example.org/trips"]
+            )
+            self.assertEqual(sensor.native_value, 5)
+            jobs = [call.args for call in sensor.hass.add_job.call_args_list]
+            self.assertEqual(jobs, [(sensor.data.update_alerts,)] if url else [])
 
     def test_attribute_and_outage_isolation(self):
         sensor = self.sensor()
@@ -795,7 +819,7 @@ class AlertSensorTests(unittest.TestCase):
                 patch.object(
                     SENSOR,
                     "fetch_feed",
-                    side_effect=lambda url, headers, *timeout: real(url, headers, *timeout)
+                    side_effect=lambda url, headers: real(url, headers)
                     if url == ALERT_URL
                     else (_ for _ in ()).throw(SENSOR.FeedFetchError("down")),
                 ),

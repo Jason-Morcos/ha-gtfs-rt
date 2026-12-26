@@ -28,7 +28,7 @@ class InvalidFeedError(FeedFetchError):
     """A response was not a GTFS-realtime feed."""
 
 
-def fetch_feed(url, headers, timeout=REQUEST_TIMEOUT):
+def fetch_feed(url, headers):
     """Download and decode a feed. Call only from an executor."""
     request_headers = dict(headers or {})
     if not any(key.lower() == "accept" for key in request_headers):
@@ -36,7 +36,7 @@ def fetch_feed(url, headers, timeout=REQUEST_TIMEOUT):
     response = None
     try:
         response = get_with_safe_redirects(
-            requests.get, url, headers=request_headers, timeout=timeout
+            requests.get, url, headers=request_headers, timeout=REQUEST_TIMEOUT
         )
         response.raise_for_status()
     except Exception as err:

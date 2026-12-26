@@ -112,7 +112,7 @@ class StaticScheduleValidator:
         self._route_agencies: IdIndex = IdIndex()
         self._route_types: IdIndex = IdIndex()
         self._stop_trips: dict[str, IdIndex] = defaultdict(IdIndex)
-        self._station_trips: dict[str, dict[str, str]] = defaultdict(dict)
+        self._station_trips: dict[str, IdIndex] = defaultdict(IdIndex)
         self._route_stop_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._untimed_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._frequency_windows_by_service: dict[tuple[str, str, str], list[FrequencyWindow]] = defaultdict(list)
@@ -345,9 +345,9 @@ class StaticScheduleValidator:
         """Return the trips that serve a stop, with their route."""
         return self._stop_trips.get(stop_id) or IdIndex()
 
-    def get_station_trips(self, stop_id: str) -> dict[str, str]:
+    def get_station_trips(self, stop_id: str) -> IdIndex:
         """Return the trips at any platform of a stop's station, with their route."""
-        return self._station_trips.get(self._stations.get(stop_id), {})
+        return self._station_trips.get(self._stations.get(stop_id)) or IdIndex()
 
     def _can_serve_stale(self, now: dt.datetime) -> bool:
         return (
