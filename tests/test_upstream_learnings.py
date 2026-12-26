@@ -202,6 +202,20 @@ class UpstreamFeedTests(unittest.TestCase):
         detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
         self.assertEqual(detail.position.latitude, 1)
 
+    def test_named_vehicle_without_a_run_does_not_beat_an_exact_report(self):
+        for route in ("R", ""):
+            with self.subTest(route=route):
+                del self.trips.entity[:]
+                self.add_trip("f", route, start_time="08:00:00")
+                self.add_trip("f", route, start_time="08:10:00").vehicle.id = "named"
+                vehicles = pb.FeedMessage()
+                self.add_vehicle(vehicles, "named", "f", 5)
+                self.add_vehicle(vehicles, "actual", "f", 1, start_time="08:10:00")
+                index = FEED.VehicleIndex(vehicles)
+                trips = [entity.trip_update.trip for entity in self.trips.entity]
+                index.set_trip_instances(trips)
+                self.assertEqual(index.for_trip(trips[1], "named").position.latitude, 1)
+
     def test_vehicle_outage_does_not_break_trips_and_recovery_clears_status(self):
         self.add_trip()
         self.data._vehicle_position_url = "https://example.org/vehicles"

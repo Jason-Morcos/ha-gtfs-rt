@@ -168,12 +168,19 @@ class VehicleIndex(dict):
         # The named vehicle wins only if it reports this trip: it may still be
         # finishing another one, or several vehicles may share this trip ID.
         named = {
-            value
+            (observed_key, value)
             for observed_key, value in self._by_vehicle_id.get(vehicle_id, ())
             if observed_key[0] == trip.trip_id and not _conflicts(key, observed_key)
         }
+        # When it leaves out which run it is on, an exact report of this run is
+        # better evidence, and it cannot be told apart between several runs.
+        exact = {item for item in named if item[0] == key}
+        if exact or (any(key[1:]) and key in self._by_trip):
+            named = exact
         if len(named) == 1:
-            return named.pop()
+            observed_key, value = named.pop()
+            if observed_key == key or not self._is_ambiguous(trip.trip_id, observed_key):
+                return value
         if key in self._by_trip:
             value = self._by_trip[key]
             if value is None:
@@ -187,16 +194,22 @@ class VehicleIndex(dict):
         # A known conflicting service instance cannot lend position or route.
         if _conflicts(key, observed_key):
             return None
+        return None if self._is_ambiguous(trip.trip_id, observed_key) else value
+
+    def _is_ambiguous(self, trip_id, observed_key):
+        """Return whether a report could belong to several known runs of a trip.
+
+        One incomplete VehiclePosition is not evidence that several known
+        frequency/service-day instances share its route, position or occupancy.
+        """
         compatible = [
-            instance for instance in self._trip_instances.get(trip.trip_id, ())
+            instance for instance in self._trip_instances.get(trip_id, ())
             if not _conflicts(instance, observed_key)
         ]
-        # One incomplete VehiclePosition is not evidence that several known
-        # frequency/service-day instances share its route, position or occupancy.
-        if any(len({instance[index] for instance in compatible if instance[index]}) > 1
-               for index in (1, 2)):
-            return None
-        return value
+        return any(
+            len({instance[index] for instance in compatible if instance[index]}) > 1
+            for index in (1, 2)
+        )
 
 
 def _conflicts(expected_key, observed_key):
