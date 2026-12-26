@@ -649,12 +649,17 @@ class AlertMatchingTests(unittest.TestCase):
         trip.trip_id, trip.route_id = "x", "7"
         other = updates.entity.add(id="y").trip_update.trip
         other.trip_id, other.route_id = "y", "R"
-        self.assert_match(
-            True,
-            {"trip": {"trip_id": "t", "route_id": "R"}},
-            [departure("7", tracking_source=REALTIME.TRACKING_SOURCE_TRANSIT_APP)],
-            removed_trips=ALERTS.build_removed_trips(updates),
-        )
+        removed = ALERTS.build_removed_trips(updates)
+        # Transit's departures without a live prediction count as scheduled.
+        for source in (
+            REALTIME.TRACKING_SOURCE_TRANSIT_APP, REALTIME.TRACKING_SOURCE_SCHEDULE
+        ):
+            self.assert_match(
+                True,
+                {"trip": {"trip_id": "t", "route_id": "R"}},
+                [departure("7", tracking_source=source)],
+                removed_trips=removed,
+            )
 
     def test_mass_cancellation_costs_little_unless_an_alert_names_the_trips(self):
         updates = message()

@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from google.transit import gtfs_realtime_pb2
 
 from .realtime import (
+    TRACKING_SOURCE_SCHEDULE,
     TRACKING_SOURCE_TRANSIT_APP,
     IdIndex,
     effective_trip,
@@ -459,7 +460,8 @@ def matching_alerts(
         # Transit may give the public name of a route, which can be another's ID.
         in_feed = routes_in_feed(reports) or feed_routes & {
             report.route_id for report in reports
-            if getattr(report, "tracking_source", None) != TRACKING_SOURCE_TRANSIT_APP
+            if getattr(report, "tracking_source", None)
+            not in (TRACKING_SOURCE_TRANSIT_APP, TRACKING_SOURCE_SCHEDULE)
         }
         if selector.route_id in feed_routes and in_feed and selector.route_id not in in_feed:
             return True
