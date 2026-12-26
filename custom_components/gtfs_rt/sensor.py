@@ -949,13 +949,15 @@ class PublicTransportData:
         self.alert_feed_error = None
         # Healthy stop-level arrivals skip the trip updates feed, but only that
         # feed reports the cancelled trips that some alerts are about.
+        removed = ()
         if self.removed_trips is None and any(
             selector.names_trip
             for alert in alerts
             if alert.active_until(dt_util.now()) is not None
             for selector in alert.selectors
         ):
-            self._alert_removed_trips = self._fetch_removed_trips()
+            removed = self._fetch_removed_trips()
+        self._alert_removed_trips = removed
         self.alerts = alerts
 
     def _fetch_removed_trips(self):

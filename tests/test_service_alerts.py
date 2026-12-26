@@ -825,6 +825,8 @@ class AlertSensorTests(unittest.TestCase):
             for alerts in (self.alerts, later):
                 self.update(data, alerts)
                 self.assertIsNone(data.removed_trips)
+                # Earlier cancellations must not explain an alert that starts later.
+                self.assertFalse(data.get_removed_trips())
             real = SENSOR.fetch_feed
             with (
                 patch.object(
