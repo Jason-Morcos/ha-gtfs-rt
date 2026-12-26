@@ -124,6 +124,58 @@ class AlertMatchingTests(unittest.TestCase):
             True, dated, [departure(trip_start_date="20260403")], route="R"
         )
 
+    def test_route_and_run_have_to_belong_to_the_same_trip(self):
+        run = {"trip": {"route_id": "R", "start_time": "08:00:00"}}
+        other = departure("Q", trip_start_time="08:00:00")
+        self.assert_match(False, run, [other], route_directions={"R": None})
+        self.assert_match(False, run, [other, departure()])
+        self.assert_match(True, run, [departure(trip_start_time="08:00:00")])
+
+    def test_merged_report_without_a_run_does_not_hide_a_conflict(self):
+        known, unknown = departure(trip_start_time="08:10:00"), departure()
+        merged = departure(_reports=(known, unknown))
+        for start, expected in (("08:00:00", False), ("08:10:00", True)):
+            selector = {"trip": {"trip_id": "t", "start_time": start}}
+            self.assert_match(expected, selector, [merged])
+
+    def removed(self, *skipped, relationship=pb.TripDescriptor.CANCELED, route="R"):
+        feed = message()
+        update = feed.entity.add(id="x").trip_update
+        update.trip.trip_id, update.trip.route_id = "x", route
+        update.trip.schedule_relationship = relationship
+        for stop in skipped:
+            update.stop_time_update.add(
+                stop_id=stop,
+                schedule_relationship=pb.TripUpdate.StopTimeUpdate.SKIPPED,
+            )
+        if skipped:
+            update.stop_time_update.add(stop_id="kept")
+        return ALERTS.build_removed_trips(feed)
+
+    def test_alert_for_a_cancelled_trip(self):
+        alert = {"trip": {"trip_id": "x"}}
+        cancelled = {"removed_trips": self.removed()}
+        self.assert_match(True, alert, route="R", **cancelled)
+        self.assert_match(False, alert, route="Q", **cancelled)
+        self.assert_match(False, {"trip": {"trip_id": "y"}}, route="R", **cancelled)
+        # A stop-wide sensor needs a reason to believe the route comes here.
+        self.assert_match(False, alert, **cancelled)
+        self.assert_match(True, alert, [departure()], **cancelled)
+        # The schedule knows which trips serve the stop, and their route.
+        for removed in (cancelled, {"removed_trips": self.removed(route="")}):
+            self.assert_match(True, alert, route="R", stop_trips={"x": "R"}, **removed)
+            self.assert_match(True, alert, stop_trips={"x": "R"}, **removed)
+            self.assert_match(False, alert, route="R", stop_trips={"z": "R"}, **removed)
+        deleted = self.removed(relationship=pb.TripDescriptor.DELETED)
+        self.assertEqual(deleted, [])
+
+    def test_alert_for_a_trip_that_skips_the_stop(self):
+        alert = {"trip": {"trip_id": "x"}}
+        skipping = self.removed("S", relationship=pb.TripDescriptor.SCHEDULED)
+        self.assert_match(True, alert, route="R", removed_trips=skipping)
+        self.assert_match(True, alert, removed_trips=skipping)
+        self.assert_match(False, alert, route="R", stop="kept", removed_trips=skipping)
+
     def test_agency_mode_and_empty_selectors(self):
         self.assert_match(True, {"agency_id": "1"})
         self.assert_match(False, {"agency_id": "1", "route_id": "Q"}, route="R")
@@ -238,6 +290,19 @@ class AlertSensorTests(unittest.TestCase):
         self.assertIsNone(sensor.data.alert_feed_error)
         self.assertEqual(sensor.extra_state_attributes["Service alerts"], [])
 
+    def test_cancelled_trip_is_explained_but_not_a_departure(self):
+        trip = self.trips.entity[0].trip_update.trip
+        trip.schedule_relationship = trip.CANCELED
+        alerts = message()
+        add_alert(alerts, "Trip cancelled", trip={"trip_id": "t"})
+        sensor = self.sensor()
+        self.update(sensor.data, alerts)
+        attrs = sensor.extra_state_attributes
+        self.assertEqual(
+            [a["header"] for a in attrs["Service alerts"]], ["Trip cancelled"]
+        )
+        self.assertFalse(sensor.data._has_departures(sensor.data.info))
+
     def test_attribute_is_absent_when_not_configured(self):
         sensor = self.sensor(url=None)
         self.update(sensor.data, AssertionError("alerts must not be fetched"))
@@ -267,6 +332,7 @@ class AlertSensorTests(unittest.TestCase):
         self.assertIsNone(validator.get_station("T"))
         self.assertEqual(validator.get_route_directions("S"), {"R": {1}, "Q": None})
         self.assertEqual(validator.get_route_directions("T"), {"R": {0}})
+        self.assertEqual(validator.get_stop_trips("S"), {"r": "R", "q": "Q"})
         sensor = self.sensor()
         sensor.data._schedule_validator = validator
         alerts = message()

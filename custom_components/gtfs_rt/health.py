@@ -107,6 +107,7 @@ class StaticScheduleValidator:
         self._stations: dict[str, str] = {}
         # A None direction means some trips of the route do not declare one.
         self._directions: dict[tuple[str, str], set[int | None]] = defaultdict(set)
+        self._stop_trips: dict[str, dict[str, str]] = defaultdict(dict)
         self._route_stop_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._untimed_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._frequency_windows_by_service: dict[tuple[str, str, str], list[FrequencyWindow]] = defaultdict(list)
@@ -314,6 +315,10 @@ class StaticScheduleValidator:
             if stop == stop_id
         }
 
+    def get_stop_trips(self, stop_id: str) -> dict[str, str]:
+        """Return the monitored trips that serve a stop, with their route."""
+        return self._stop_trips.get(stop_id, {})
+
     def _can_serve_stale(self, now: dt.datetime) -> bool:
         return (
             self._last_refresh is not None
@@ -365,7 +370,7 @@ class StaticScheduleValidator:
             "_route_ids", "_stop_ids", "_route_labels", "_route_stop_service_ids",
             "_departures_by_service", "_untimed_service_ids", "_frequency_windows_by_service",
             "_calendar", "_calendar_exceptions", "_agency_timezone",
-            "_stations", "_directions",
+            "_stations", "_directions", "_stop_trips",
         ):
             setattr(self, field, getattr(candidate, field))
 
@@ -454,6 +459,7 @@ class StaticScheduleValidator:
                 if row.get("pickup_type") == "1":
                     continue
                 self._directions[(route_id, stop_id)].add(trip_directions.get(trip_id))
+                self._stop_trips[stop_id][trip_id] = route_id
                 if not departure_value:
                     self._untimed_service_ids[(route_id, stop_id)].add(service_id)
                     continue

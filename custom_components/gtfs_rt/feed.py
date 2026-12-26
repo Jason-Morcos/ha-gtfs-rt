@@ -179,7 +179,7 @@ class VehicleIndex(dict):
             named = exact
         if len(named) == 1:
             observed_key, value = named.pop()
-            if observed_key == key or not self._is_ambiguous(trip.trip_id, observed_key):
+            if not self._is_ambiguous(trip.trip_id, observed_key):
                 return value
         if key in self._by_trip:
             value = self._by_trip[key]

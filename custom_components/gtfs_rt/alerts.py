@@ -7,7 +7,7 @@ import Home Assistant.
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from google.transit import gtfs_realtime_pb2
 
@@ -53,6 +53,54 @@ class ServiceAlert:
         return None
 
 
+@dataclass(frozen=True)
+class RemovedTrip:
+    """A trip that was cancelled, or that skips some stops.
+
+    It is not a departure, but alerts that explain why have to match it.
+    """
+
+    trip_id: str
+    route_id: str
+    trip_start_date: str
+    trip_start_time: str
+    # The affected stops; empty when a cancellation does not list them.
+    stop_ids: frozenset[str]
+
+
+def build_removed_trips(feed) -> list[RemovedTrip]:
+    """Return the trips a TripUpdates feed takes away from riders.
+
+    DELETED trips are left out: GTFS-realtime says not to tell riders about them.
+    """
+    removed = []
+    for entity in feed.entity:
+        if entity.is_deleted or not entity.HasField("trip_update"):
+            continue
+        trip = entity.trip_update.trip
+        stops = entity.trip_update.stop_time_update
+        cancelled = trip.schedule_relationship == trip.CANCELED
+        if trip.schedule_relationship == trip.DELETED:
+            continue
+        stop_ids = frozenset(
+            stop.stop_id
+            for stop in stops
+            if stop.stop_id
+            and (cancelled or stop.schedule_relationship == stop.SKIPPED)
+        )
+        if cancelled or stop_ids:
+            removed.append(
+                RemovedTrip(
+                    trip.trip_id,
+                    trip.route_id,
+                    trip.start_date,
+                    trip.start_time,
+                    stop_ids,
+                )
+            )
+    return removed
+
+
 def build_alerts(feed) -> list[ServiceAlert]:
     """Decode the alerts in a feed. Activity is evaluated when they are shown."""
     alerts = []
@@ -86,23 +134,35 @@ def matching_alerts(
     now: dt.datetime,
     station_id: str | None = None,
     route_directions=None,
+    stop_trips=None,
+    removed_trips=(),
 ) -> list[ServiceAlert]:
     """Return the active alerts for a stop, optionally limited to one route.
 
     ``route_directions`` maps each route the static schedule has at this stop to
-    its directions there, or to None when the schedule does not say.
+    its directions there, or to None when the schedule does not say, and
+    ``stop_trips`` maps each trip it has at this stop to its route.
     """
     route_directions = route_directions or {}
     stop_ids = {stop_id, station_id} if station_id else {stop_id}
-    reports = [
-        report for detail in departures for report in (detail._reports or (detail,))
-    ]
+    # Each trip is the group of reports that providers made about it.
+    trips = [detail._reports or (detail,) for detail in departures]
     if route_id:
         routes = {route_id}
     else:
         # A suspended route has alerts but no departures, so also use the schedule.
-        routes = {report.route_id for report in reports if report.route_id}
+        routes = {
+            report.route_id for reports in trips for report in reports if report.route_id
+        }
         routes.update(route_directions)
+    here = [
+        trip
+        for removed in removed_trips
+        if (trip := _removed_here(removed, stop_id, route_id, routes, stop_trips))
+    ]
+    trips.extend((trip,) for trip in here)
+    if not route_id:
+        routes.update(trip.route_id for trip in here if trip.route_id)
 
     def matches(selector: AlertSelector) -> bool:
         if selector.stop_id and selector.stop_id not in stop_ids:
@@ -117,7 +177,7 @@ def matching_alerts(
             ):
                 return False
         if selector.names_trip and not any(
-            _is_trip(selector, report) for report in reports
+            _is_trip(selector, reports) for reports in trips
         ):
             return False
         if selector.direction_id is None:
@@ -189,16 +249,42 @@ def _selectors(entities):
             yield selector
 
 
-def _is_trip(selector: AlertSelector, report) -> bool:
-    if selector.trip_id and not _same_id(selector.trip_id, report.trip_id):
-        return False
-    for wanted, observed in (
-        (selector.trip_start_date, report.trip_start_date),
-        (selector.trip_start_time, report.trip_start_time),
+def _removed_here(removed, stop_id, route_id, routes, stop_trips):
+    """Return a removed trip, with its route if known, if it served this sensor."""
+    scheduled_route = (stop_trips or {}).get(removed.trip_id)
+    route = removed.route_id or scheduled_route or ""
+    if removed.stop_ids:
+        if stop_id not in removed.stop_ids:
+            return None
+    elif stop_trips:
+        if scheduled_route is None:
+            return None
+    # Only the route is left to tell whether the trip would have come here.
+    elif not any(_same_id(known, route) for known in routes):
+        return None
+    if route_id and not (route and route_id_matches(route_id, route)):
+        return None
+    return replace(removed, route_id=route)
+
+
+def _is_trip(selector: AlertSelector, reports) -> bool:
+    """Compare a selector with everything the providers reported about one trip."""
+    if selector.trip_id and not any(
+        _same_id(selector.trip_id, report.trip_id) for report in reports
     ):
-        # A trip ID is enough when the provider omits the run; without a trip
+        return False
+    routes = {report.route_id for report in reports if report.route_id}
+    if selector.route_id and (routes or not selector.trip_id):
+        if not any(_same_id(selector.route_id, route) for route in routes):
+            return False
+    for wanted, field in (
+        (selector.trip_start_date, "trip_start_date"),
+        (selector.trip_start_time, "trip_start_time"),
+    ):
+        known = {getattr(report, field) for report in reports} - {None, ""}
+        # A trip ID is enough when no provider names the run; without a trip
         # ID the run is all there is, so it has to be known and equal.
-        if wanted and wanted != observed and (observed or not selector.trip_id):
+        if wanted and wanted not in known and (known or not selector.trip_id):
             return False
     return True
 

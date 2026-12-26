@@ -15,7 +15,12 @@ from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util import Throttle
 
-from .alerts import alert_attributes, build_alerts, matching_alerts
+from .alerts import (
+    alert_attributes,
+    build_alerts,
+    build_removed_trips,
+    matching_alerts,
+)
 from .availability import should_mark_entity_unavailable
 from .config import FEED_CONFIG_SCHEMA, normalize_feed_config
 from .const import (
@@ -359,7 +364,6 @@ class PublicTransportSensor(SensorEntity):
         if self.data.alerts is None:
             return None
         now = dt_util.now()
-        station, route_directions = self.data.get_alert_context(self._stop)
         language = self.hass.config.language or "en"
         return [
             alert_attributes(alert, now, language)
@@ -369,8 +373,8 @@ class PublicTransportSensor(SensorEntity):
                 route_id=self._route,
                 departures=next_buses,
                 now=now,
-                station_id=station,
-                route_directions=route_directions,
+                removed_trips=self.data.removed_trips,
+                **self.data.get_alert_context(self._stop),
             )
         ]
 
@@ -412,6 +416,7 @@ class PublicTransportData:
         # None when there is no alerts feed, or it could not be loaded.
         self.alerts = None
         self.alert_feed_error = None
+        self.removed_trips = []
         self._schedule_status = {}
         self._last_stop_arrival_info = {}
         self._stop_arrivals_routes_by_stop = {}
@@ -440,11 +445,12 @@ class PublicTransportData:
     def get_alert_context(self, stop_id):
         """Return what the static schedule knows about matching alerts here."""
         if not self._schedule_validator:
-            return None, {}
-        return (
-            self._schedule_validator.get_station(stop_id),
-            self._schedule_validator.get_route_directions(stop_id),
-        )
+            return {}
+        return {
+            "station_id": self._schedule_validator.get_station(stop_id),
+            "route_directions": self._schedule_validator.get_route_directions(stop_id),
+            "stop_trips": self._schedule_validator.get_stop_trips(stop_id),
+        }
 
     def get_departure_error(self, route_id, stop_id):
         error = getattr(self, "_primary_trip_update_error", self.last_trip_update_error)
@@ -477,6 +483,7 @@ class PublicTransportData:
     def update(self):
         self.last_trip_update_error = None
         self.info = {}
+        self.removed_trips = []
 
         if self._stop_arrivals_url_template:
             stop_arrivals_error = self._update_stop_arrival_statuses()
@@ -809,6 +816,8 @@ class PublicTransportData:
             _LOGGER.error("Unable to refresh realtime trip updates (%s)", err)
             return
 
+        if self.service_alert_url:
+            self.removed_trips = build_removed_trips(feed)
         departure_times = {}
         now = dt_util.now().timestamp()
         if isinstance(vehicles_trips, VehicleIndex):

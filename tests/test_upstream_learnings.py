@@ -216,6 +216,17 @@ class UpstreamFeedTests(unittest.TestCase):
                 index.set_trip_instances(trips)
                 self.assertEqual(index.for_trip(trips[1], "named").position.latitude, 1)
 
+    def test_named_vehicle_is_ambiguous_when_trip_and_vehicle_omit_the_run(self):
+        self.add_trip("f", "").vehicle.id = "named"
+        self.add_trip("f", "", start_time="08:00:00")
+        self.add_trip("f", "", start_time="08:10:00")
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "f", 5, route="R")
+        index = FEED.VehicleIndex(vehicles)
+        trips = [entity.trip_update.trip for entity in self.trips.entity]
+        index.set_trip_instances(trips)
+        self.assertIsNone(index.for_trip(trips[0], "named"))
+
     def test_vehicle_outage_does_not_break_trips_and_recovery_clears_status(self):
         self.add_trip()
         self.data._vehicle_position_url = "https://example.org/vehicles"

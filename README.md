@@ -171,6 +171,11 @@ content: >
   {% endfor %}
 ```
 
+An alert about a cancelled trip, or a trip that skips your stop, is shown while
+the trip updates feed reports that trip as cancelled or skipping it. If a
+cancellation does not list its stops, any trip on your route matches, unless
+`static_schedule_url` shows which trips serve your stop.
+
 An alert for your route at other stops only is not shown. Set
 `static_schedule_url` as well to match alerts published for a whole station, to
 hide alerts for a direction your stop does not serve, and to show route alerts on
