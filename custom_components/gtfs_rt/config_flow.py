@@ -175,7 +175,8 @@ async def _validate_feed(hass, data, saved=None):
     for key in ("trip_update_url", "vehicle_position_url", "service_alert_url"):
         if not data.get(key):
             continue
-        # An outage of an optional feed must not block repairs to the others.
+        # An outage of an optional feed must not block repairs to the others. Some
+        # hosts answer with a web page meanwhile.
         unchanged = key != "trip_update_url" and data[key] == saved.get(key)
         if unchanged and headers == saved.get("headers", {}):
             continue
@@ -184,7 +185,8 @@ async def _validate_feed(hass, data, saved=None):
         except FeedAuthError:
             errors[key] = "invalid_auth"
         except InvalidFeedError:
-            errors[key] = "invalid_feed"
+            if not unchanged:
+                errors[key] = "invalid_feed"
         except FeedFetchError:
             if not unchanged:
                 errors[key] = "cannot_connect"

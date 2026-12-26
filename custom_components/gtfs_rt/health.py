@@ -119,6 +119,8 @@ class StaticScheduleValidator:
         self._departures_by_service: dict[tuple[str, str, str], list[int]] = defaultdict(list)
         self._calendar: dict[str, tuple[set[int], dt.date, dt.date]] = {}
         self._calendar_exceptions: dict[dt.date, dict[str, bool]] = defaultdict(dict)
+        # The first and last date that the schedule has any service for.
+        self._service_dates: tuple[dt.date, dt.date] | None = None
 
     def get_status(self, route_id: str, stop_id: str, now: dt.datetime) -> ScheduleStatus:
         """Return the schedule-aware health for a route/stop pair."""
@@ -309,10 +311,15 @@ class StaticScheduleValidator:
         return self._route_labels.get(route_id)
 
     def has_valid_schedule(self, now: dt.datetime) -> bool:
-        """Return whether a schedule is loaded and has not expired."""
-        return self._last_refresh is not None and (
-            self._load_error is None or self._can_serve_stale(now)
-        )
+        """Return whether a schedule is loaded, is recent and covers this date."""
+        if self._last_refresh is None or not self._service_dates or (
+            self._load_error is not None and not self._can_serve_stale(now)
+        ):
+            return False
+        today = now.astimezone(self._agency_timezone).date()
+        first, last = self._service_dates
+        # Yesterday's service runs on after midnight.
+        return first <= today <= last + dt.timedelta(days=1)
 
     def get_trip_directions(self) -> IdIndex:
         """Return the direction of each trip on a monitored route that has one."""
@@ -399,7 +406,7 @@ class StaticScheduleValidator:
         for field in (
             "_route_ids", "_stop_ids", "_route_labels", "_route_stop_service_ids",
             "_departures_by_service", "_untimed_service_ids", "_frequency_windows_by_service",
-            "_calendar", "_calendar_exceptions", "_agency_timezone",
+            "_calendar", "_calendar_exceptions", "_service_dates", "_agency_timezone",
             "_stations", "_directions", "_stop_trips", "_route_types",
             "_route_agencies", "_trip_directions", "_station_trips",
         ):
@@ -585,6 +592,13 @@ class StaticScheduleValidator:
         for row in self._rows(archive, "calendar_dates.txt"):
             service_date = dt.datetime.strptime(row["date"], "%Y%m%d").date()
             self._calendar_exceptions[service_date][row["service_id"]] = row["exception_type"] == "1"
+
+        dates = [date for _, *period in self._calendar.values() for date in period]
+        dates += [
+            date for date, services in self._calendar_exceptions.items() if any(services.values())
+        ]
+        if dates:
+            self._service_dates = min(dates), max(dates)
 
     def _active_service_ids(self, service_date: dt.date) -> set[str]:
         active_ids = {

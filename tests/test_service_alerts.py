@@ -193,7 +193,7 @@ class AlertMatchingTests(unittest.TestCase):
             "stop_trips": {"t": "rail"},
             "route_directions": {"rail": None},
             "route_types": {"rail": 2},
-            "route_agencies": {"rail": "B"},
+            "route_agencies": {"rail": "B", "bus": "A"},
         }
         renamed = [departure("provider:rail")]
         for extra in ({}, {"trip": {"trip_id": "t"}}):
@@ -426,6 +426,90 @@ class AlertMatchingTests(unittest.TestCase):
                         removed_trips=removed,
                         route_directions={"R": here},
                     )
+
+    def test_agency_that_the_schedule_calls_something_else(self):
+        context = {
+            "route": "R",
+            "route_agencies": {"R": "MTA NYCT"},
+            "route_directions": {"R": None},
+            "stop_trips": {"t": "R"},
+        }
+        for selector, expected in (
+            ({"route_id": "R"}, True),
+            ({"route_id": "R", "stop_id": "S"}, True),
+            ({"stop_id": "S"}, True),
+            ({"trip": {"trip_id": "t"}}, True),
+            # These could belong to an agency that is not in the schedule.
+            ({"route_id": "2_R"}, False),
+            ({}, False),
+        ):
+            alert = {**selector, "agency_id": "MTASBWY"}
+            self.assert_match(expected, alert, [departure()], **context)
+        context["route_agencies"] = {"R": "MTA NYCT", "Q": "MTASBWY"}
+        alert = {"route_id": "R", "agency_id": "MTASBWY"}
+        self.assert_match(False, alert, [departure()], **context)
+
+    def feed_with(self, *trips):
+        feed = message()
+        for trip in trips:
+            row = feed.entity.add(id=str(len(feed.entity))).trip_update.trip
+            for key, value in trip.items():
+                setattr(row, key, value)
+        return ALERTS.build_removed_trips(feed)
+
+    def test_date_and_time_have_to_belong_to_one_run_of_the_feed(self):
+        runs = self.feed_with(
+            {"trip_id": "t", "start_date": "20260403", "start_time": "08:00:00"},
+            {"trip_id": "t", "start_date": "20260404", "start_time": "09:00:00"},
+        )
+        for date, time, expected in (
+            ("20260403", "08:00:00", True),
+            ("20260403", "09:00:00", False),
+            ("20260404", "", True),
+            ("20260405", "", False),
+        ):
+            run = {"trip_id": "t", "start_date": date, "start_time": time}
+            self.assert_match(
+                expected, {"trip": run}, [departure()], route="R", removed_trips=runs
+            )
+        # What a provider does say narrows it down to one of them.
+        dated = [departure(trip_start_date="20260403")]
+        for time, expected in (("08:00:00", True), ("09:00:00", False)):
+            run = {"trip_id": "t", "start_time": time}
+            self.assert_match(expected, {"trip": run}, dated, route="R", removed_trips=runs)
+
+    def test_feed_supplies_the_direction_of_a_trip(self):
+        run = {"trip_id": "t", "route_id": "R"}
+        away, unknown = {**run, "direction_id": 1}, run
+        for trips, expected in (((away,), False), ((away, unknown), True), ((), True)):
+            self.assert_match(
+                expected,
+                {"trip": {"trip_id": "t", "direction_id": 0}},
+                [departure()],
+                route="R",
+                removed_trips=self.feed_with(*trips),
+            )
+
+    def test_similar_ids_in_the_feed_are_ambiguous_without_a_schedule(self):
+        first = {"trip_id": "1_t", "route_id": "1_R"}
+        second = {"trip_id": "2_t", "route_id": "2_R"}
+        here = [departure("1_R", "1_t")]
+        for trips, expected in (((first,), True), ((first, second), False)):
+            feed = self.feed_with(*trips)
+            for selector in ({"route_id": "R"}, {"trip": {"trip_id": "t"}}):
+                for route in ("1_R", ""):
+                    self.assert_match(
+                        expected, selector, here, route=route, removed_trips=feed
+                    )
+            # The stop, the route or a whole ID settles it.
+            for selector in (
+                {"route_id": "R", "stop_id": "S"},
+                {"route_id": "1_R"},
+                {"trip": {"trip_id": "t", "route_id": "1_R"}},
+                {"trip": {"trip_id": "1_t"}},
+            ):
+                self.assert_match(True, selector, here, route="1_R", removed_trips=feed)
+        self.assert_match(True, {"route_id": "R"}, here, route="R", removed_trips=feed)
 
     def test_agency_settles_which_of_two_similar_trips_is_meant(self):
         trips = [departure("a", "1_t"), departure("b", "2_t")]
@@ -1149,6 +1233,12 @@ class AlertSensorTests(unittest.TestCase):
         # Once it has expired, the schedule must not hide live alerts.
         validator._load_error = "OSError"
         self.assertEqual(len(sensor._get_service_alerts([])), 1)
+        validator._load_error = None
+        # Nor may one that was just loaded, but has no service around this date.
+        for days, valid in ((1, True), (2, False), (-1, False)):
+            now = NOW + dt.timedelta(days=days)
+            self.assertEqual(validator.has_valid_schedule(now), valid)
+        validator._load_error = "OSError"
         validator._last_refresh = NOW - dt.timedelta(days=60)
         found = sensor._get_service_alerts([])
         self.assertEqual([alert["header"] for alert in found], ["Other direction"])

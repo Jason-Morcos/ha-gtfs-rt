@@ -15,6 +15,7 @@ from .realtime import (
     IdIndex,
     effective_trip,
     normalize_prefixed_id,
+    same_id,
 )
 
 # Whether a removed trip would have served a sensor's route and stop.
@@ -90,8 +91,8 @@ class RemovedTrip:
 class RemovedTrips(list):
     """The removed trips in a feed, with every route and trip in it.
 
-    ``trip_runs`` has the start dates and times of each trip ID. ``route_ids``
-    has an empty ID if the route of some trip is not known.
+    ``trip_runs`` has the start date, start time and direction of each run of a
+    trip ID. ``route_ids`` has an empty ID if some trip's route is not known.
     """
 
     def __init__(self):
@@ -113,8 +114,9 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
             continue
         trip = effective_trip(entity.trip_update)
         for known in (trip, entity.trip_update.trip):
+            direction = known.direction_id if known.HasField("direction_id") else None
             removed.trip_runs.setdefault(known.trip_id, set()).add(
-                (known.start_date, known.start_time)
+                (known.start_date, known.start_time, direction)
             )
         route_id = trip.route_id
         if not route_id and vehicles is not None:
@@ -212,6 +214,7 @@ def matching_alerts(
     stop_trips = _index(stop_trips)
     station_trips = _index(station_trips)
     trip_directions = _index(trip_directions)
+    agencies = set(route_agencies.values())
     stop_ids = {stop_id, station_id} if station_id else {stop_id}
     # Each trip is the group of reports that providers made about it.
     trips = [(detail._reports or (detail,), _HERE) for detail in departures]
@@ -226,9 +229,17 @@ def matching_alerts(
         }
 
     def directions_of(reports) -> set[int]:
-        return {report._direction_id for report in reports} - {None} or {
+        known = {report._direction_id for report in reports} - {None} or {
             trip_directions.lookup(report.trip_id) for report in reports
         } - {None}
+        if known:
+            return known
+        in_feed = {
+            direction
+            for report in reports
+            for _, _, direction in feed_trips.lookup(report.trip_id) or ()
+        }
+        return set() if None in in_feed else in_feed
 
     def serves_route(route: str, directions: set[int]) -> bool | None:
         """Return whether this stop has a route in one of these directions.
@@ -293,6 +304,14 @@ def matching_alerts(
         ``directions`` are those of a particular trip, when known.
         """
         agency = route_agencies.lookup(route)
+        # Alerts may call an agency something else than the schedule does (New York's
+        # subway has "MTASBWY" and "MTA NYCT"). Other exact IDs then outweigh it.
+        if selector.agency_id not in agencies and (
+            selector.stop_id
+            or (selector.route_id and selector.route_id == route)
+            or (selector.trip_id and stop_trips.knows(selector.trip_id))
+        ):
+            agency = None
         directions = directions or route_directions.lookup(route)
         same_mode = _covers_mode(selector.route_type, route_types.lookup(route))
         # An alert for a whole mode has to be known to concern this route.
@@ -320,6 +339,13 @@ def matching_alerts(
         if selector.stop_id:
             here = {*trips_at(selector).values(), *route_directions}
             known = [route for route in known if route in here]
+        elif (
+            not known
+            and selector.route_id not in feed_routes
+            and selector.route_id != route_id
+        ):
+            # Without a schedule the feed can still tell that there are several.
+            known = [route for route in feed_routes if same_id(route, selector.route_id)]
         return len([route for route in known if fits_route(selector, route)]) > 1
 
     def similar_trips(selector: AlertSelector) -> list[str]:
@@ -410,8 +436,16 @@ def matching_alerts(
         }
         if found and selector.trip_id:
             ids.update(similar_trips(selector))
-        if len(ids) > 1 and selector.trip_id not in ids:
-            return False
+        if selector.trip_id not in ids:
+            if len(ids) > 1:
+                return False
+            # The feed may have several too, but not which of them the rest settles.
+            if (
+                selector.trip_id
+                and not (selector.route_id or selector.stop_id or selector.agency_id)
+                and len(feed_trips.similar(selector.trip_id)) > 1
+            ):
+                return False
         for reports, place in found:
             if (
                 place == _HERE
@@ -557,21 +591,29 @@ def _is_trip(
             same_route(selector.route_id, route) for route in routes
         ):
             return False
-    runs = [
-        run for report in reports for run in feed_trips.lookup(report.trip_id) or ()
+    known = [
+        {getattr(report, field) for report in reports} - {None, ""}
+        for field in ("trip_start_date", "trip_start_time")
     ]
-    for index, (wanted, field) in enumerate((
-        (selector.trip_start_date, "trip_start_date"),
-        (selector.trip_start_time, "trip_start_time"),
-    )):
-        known = {getattr(report, field) for report in reports} - {None, ""}
-        if not known and all(run[index] for run in runs):
-            known = {run[index] for run in runs}
-        # A trip ID is enough when no provider names the run; without a trip
-        # ID the run is all there is, so it has to be known and equal.
-        if wanted and wanted not in known and (known or not selector.trip_id):
-            return False
-    return True
+    # What no provider says about the run has to come from one run in the feed.
+    runs = [
+        run[:2]
+        for report in reports
+        for run in feed_trips.lookup(report.trip_id) or ()
+        if all(not (values and has) or has in values for values, has in zip(known, run))
+    ]
+    wanted = (selector.trip_start_date, selector.trip_start_time)
+
+    def is_run(run) -> bool:
+        for value, values, has in zip(wanted, known, run):
+            values = values or {has} - {""}
+            # A trip ID is enough when nothing names the run; without a trip ID
+            # the run is all there is, so it has to be known and equal.
+            if value and value not in values and (values or not selector.trip_id):
+                return False
+        return True
+
+    return any(map(is_run, runs or [("", "")]))
 
 
 def _covers_mode(wanted: int | None, known: int | None) -> bool | None:

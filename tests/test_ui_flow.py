@@ -318,6 +318,10 @@ def isolated_checks():
             repair["headers"] = {"x-api-key": "new"}
             result = await self.flow.async_step_reconfigure(repair)
             self.assertEqual(result["reason"], "reconfigure_successful")
+            down[alerts] = InvalidFeedError("maintenance page")
+            repair["headers"] = {"x-api-key": "newer"}
+            result = await self.flow.async_step_reconfigure(repair)
+            self.assertEqual(result["reason"], "reconfigure_successful")
             down[alerts] = FeedAuthError("HTTP 401")
             repair["headers"] = {"x-api-key": "wrong"}
             result = await self.flow.async_step_reconfigure(repair)
