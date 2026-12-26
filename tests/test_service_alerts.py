@@ -1,0 +1,281 @@
+"""Service alerts: decoding, matching, attributes and failure isolation."""
+
+import datetime as dt
+import sys
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+from google.transit import gtfs_realtime_pb2 as pb
+import test_health as health_fixture
+import test_sensor as fixture
+
+SENSOR = fixture.sensor_module
+ALERTS = sys.modules["custom_components.gtfs_rt.alerts"]
+NOW = dt.datetime(2026, 4, 3, 12, tzinfo=dt.timezone(dt.timedelta(hours=-7)))
+ALERT_URL = "https://example.org/alerts?key=private"
+
+
+def message():
+    feed = pb.FeedMessage()
+    feed.header.gtfs_realtime_version = "2.0"
+    return feed
+
+
+def add_alert(feed, header="Detour", *, period=None, **selector):
+    alert = feed.entity.add(id=str(len(feed.entity))).alert
+    if header:
+        alert.header_text.translation.add(text=header, language="en")
+    if period:
+        alert.active_period.add(start=period[0], end=period[1])
+    if selector:
+        add_selector(alert, **selector)
+    return alert
+
+
+def add_selector(alert, trip=None, **fields):
+    entity = alert.informed_entity.add(**fields)
+    for key, value in (trip or {}).items():
+        setattr(entity.trip, key, value)
+
+
+def departure(route="R", trip="t", **fields):
+    return SENSOR.StopDetails(
+        NOW + dt.timedelta(minutes=5), None, None, None, route_id=route, trip_id=trip, **fields
+    )
+
+
+class AlertMatchingTests(unittest.TestCase):
+    def headers(self, feed, departures=(), *, stop="S", route="", **context):
+        return [
+            alert.header[0][1]
+            for alert in ALERTS.matching_alerts(
+                ALERTS.build_alerts(feed),
+                stop_id=stop,
+                route_id=route,
+                departures=departures,
+                now=NOW,
+                **context,
+            )
+        ]
+
+    def assert_match(self, expected, selector, departures=(), **kwargs):
+        feed = message()
+        add_alert(feed, **selector)
+        with self.subTest(selector=selector, **kwargs):
+            self.assertEqual(bool(self.headers(feed, departures, **kwargs)), expected)
+
+    def test_every_field_of_one_selector_has_to_match(self):
+        both = {"stop_id": "S", "route_id": "R"}
+        self.assert_match(True, both, route="R")
+        self.assert_match(False, both, route="Q")
+        self.assert_match(False, both, route="R", stop="other")
+        self.assert_match(True, {"route_id": "R"}, route="R")
+        self.assert_match(True, {"stop_id": "S"}, route="Q")
+        # Two selectors are alternatives; their fields must not be combined.
+        feed = message()
+        alert = add_alert(feed, stop_id="S", route_id="Q")
+        add_selector(alert, stop_id="other", route_id="R")
+        self.assertEqual(self.headers(feed, route="R"), [])
+        add_selector(alert, route_id="R")
+        self.assertEqual(self.headers(feed, route="R"), ["Detour"])
+
+    def test_configured_route_accepts_agency_prefix_but_not_another_agency(self):
+        self.assert_match(True, {"route_id": "1_100"}, route="100")
+        self.assert_match(False, {"route_id": "2_100"}, route="1_100")
+
+    def test_stop_wide_sensor(self):
+        self.assert_match(True, {"stop_id": "S", "route_id": "R"})
+        self.assert_match(True, {"route_id": "R"}, [departure()])
+        self.assert_match(False, {"route_id": "Q"}, [departure()])
+        # The schedule still knows a suspended route that has no departures.
+        self.assert_match(True, {"route_id": "R"}, route_directions={"R": None})
+
+    def test_station_alert_reaches_its_platform(self):
+        self.assert_match(True, {"stop_id": "station"}, station_id="station")
+        self.assert_match(False, {"stop_id": "station"})
+
+    def test_direction_hides_only_what_the_schedule_proves(self):
+        selector = {"route_id": "R", "direction_id": 0}
+        self.assert_match(True, selector, route="R")
+        for directions, expected in (({0}, True), ({1}, False), ({0, 1}, True), (None, True)):
+            self.assert_match(
+                expected, selector, route="R", route_directions={"R": directions}
+            )
+        in_trip = {"trip": {"route_id": "R", "direction_id": 0}}
+        self.assert_match(False, in_trip, route="R", route_directions={"R": {1}})
+        # Only the named route's direction counts at a shared stop.
+        self.assert_match(
+            False, {"stop_id": "S", **selector}, route_directions={"R": {1}, "Q": {0}}
+        )
+
+    def test_trip_selectors(self):
+        self.assert_match(True, {"trip": {"trip_id": "t"}}, [departure()])
+        self.assert_match(False, {"trip": {"trip_id": "x"}}, [departure()])
+        self.assert_match(False, {"trip": {"trip_id": "t"}})
+        run = {"trip": {"trip_id": "t", "start_time": "08:00:00"}}
+        self.assert_match(True, run, [departure()])
+        self.assert_match(True, run, [departure(trip_start_time="08:00:00")])
+        self.assert_match(False, run, [departure(trip_start_time="08:10:00")])
+        # Without a trip ID an unknown run is no evidence.
+        dated = {"trip": {"route_id": "R", "start_date": "20260403"}}
+        self.assert_match(False, dated, [departure()], route="R")
+        self.assert_match(
+            True, dated, [departure(trip_start_date="20260403")], route="R"
+        )
+
+    def test_agency_mode_and_empty_selectors(self):
+        self.assert_match(True, {"agency_id": "1"})
+        self.assert_match(False, {"agency_id": "1", "route_id": "Q"}, route="R")
+        self.assert_match(False, {"agency_id": "1", "route_type": 3})
+        self.assert_match(False, {"route_type": 3})
+        self.assert_match(False, {})
+
+    def test_active_periods_and_deleted_alerts(self):
+        ts = int(NOW.timestamp())
+        for period, active in (
+            ((0, 0), True),
+            ((ts, 0), True),
+            ((ts - 9, ts + 9), True),
+            ((ts + 1, 0), False),
+            ((0, ts), False),
+        ):
+            self.assert_match(active, {"stop_id": "S", "period": period})
+        feed = message()
+        add_alert(feed, stop_id="S")
+        feed.entity[0].is_deleted = True
+        self.assertEqual(self.headers(feed), [])
+
+
+class AlertAttributeTests(unittest.TestCase):
+    def attributes(self, alert, language="en"):
+        feed = message()
+        feed.entity.add(id="a").alert.CopyFrom(alert)
+        return ALERTS.alert_attributes(ALERTS.build_alerts(feed)[0], NOW, language)
+
+    def test_fields_and_until(self):
+        ts = int(NOW.timestamp())
+        alert = add_alert(message(), stop_id="S")
+        self.assertEqual(
+            self.attributes(alert),
+            dict.fromkeys(("description", "url", "cause", "effect", "until"))
+            | {"header": "Detour"},
+        )
+        alert.cause, alert.effect = pb.Alert.CONSTRUCTION, pb.Alert.DETOUR
+        alert.active_period.add(start=1, end=2)
+        alert.active_period.add(start=3, end=ts + 3600)
+        result = self.attributes(alert)
+        self.assertEqual((result["cause"], result["effect"]), ("CONSTRUCTION", "DETOUR"))
+        self.assertEqual(result["until"], "2026-04-03T13:00:00-07:00")
+        alert.active_period[1].end = 2**63
+        self.assertIsNone(self.attributes(alert)["until"])
+
+    def test_language_choice(self):
+        alert = add_alert(message(), None, stop_id="S")
+        for language, text in (
+            ("es", "hola"),
+            ("en-html", "<b>hi</b>"),
+            ("en-US", "hi"),
+            ("", "plain"),
+        ):
+            alert.header_text.translation.add(language=language, text=text)
+        for wanted, text in (("en", "hi"), ("es-MX", "hola"), ("fr", "plain")):
+            self.assertEqual(self.attributes(alert, wanted)["header"], text)
+        del alert.header_text.translation[1:]
+        self.assertEqual(self.attributes(alert, "fr")["header"], "hola")
+
+
+class AlertSensorTests(unittest.TestCase):
+    def setUp(self):
+        clock = patch.object(fixture.dt_mod, "now", return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.trips = message()
+        row = self.trips.entity.add(id="t").trip_update
+        row.trip.trip_id, row.trip.route_id = "t", "R"
+        row.stop_time_update.add(stop_id="S").departure.time = (
+            int(NOW.timestamp()) + 300
+        )
+        self.alerts = message()
+        add_alert(self.alerts, stop_id="S")
+
+    def sensor(self, url=ALERT_URL):
+        data = SENSOR.PublicTransportData(
+            "https://example.org/trips", headers={"x-api-key": "k"}, service_alert_url=url
+        )
+        sensor = SENSOR.PublicTransportSensor(data, "S", "R", "Example", "id")
+        sensor.hass = types.SimpleNamespace(config=types.SimpleNamespace(language="en"))
+        return sensor
+
+    def update(self, data, alerts):
+        def get(url, **kwargs):
+            self.assertEqual(kwargs["headers"]["x-api-key"], "k")
+            if url == ALERT_URL:
+                if isinstance(alerts, Exception):
+                    raise alerts
+                return Mock(content=alerts.SerializeToString())
+            return Mock(content=self.trips.SerializeToString())
+
+        with patch.object(SENSOR.requests, "get", side_effect=get):
+            data.update()
+
+    def test_attribute_and_outage_isolation(self):
+        sensor = self.sensor()
+        self.update(sensor.data, self.alerts)
+        attrs = sensor.extra_state_attributes
+        self.assertEqual([a["header"] for a in attrs["Service alerts"]], ["Detour"])
+        self.assertIn("Service alerts", sensor._unrecorded_attributes)
+        with self.assertLogs(SENSOR._LOGGER, "WARNING") as logs:
+            for _ in range(2):
+                self.update(sensor.data, OSError(ALERT_URL))
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn("private", logs.output[0])
+        attrs = sensor.extra_state_attributes
+        self.assertIsNone(attrs["Service alerts"])
+        self.assertEqual(len(attrs["Upcoming departures"]), 1)
+        self.assertTrue(sensor.data.info)
+        self.update(sensor.data, message())
+        self.assertIsNone(sensor.data.alert_feed_error)
+        self.assertEqual(sensor.extra_state_attributes["Service alerts"], [])
+
+    def test_attribute_is_absent_when_not_configured(self):
+        sensor = self.sensor(url=None)
+        self.update(sensor.data, AssertionError("alerts must not be fetched"))
+        self.assertNotIn("Service alerts", sensor.extra_state_attributes)
+
+    def test_static_schedule_supplies_station_and_directions(self):
+        archive = health_fixture.build_archive(
+            {
+                "routes.txt": "route_id,route_short_name\nR,1\nQ,2\n",
+                "stops.txt": "stop_id,parent_station\nS,station\nT,\n",
+                "trips.txt": (
+                    "route_id,service_id,trip_id,direction_id\n"
+                    "R,all,r,1\nQ,all,q,\nR,all,back,0\n"
+                ),
+                "stop_times.txt": (
+                    "trip_id,departure_time,stop_id,stop_sequence\n"
+                    "r,08:00:00,S,1\nq,08:00:00,S,1\nback,08:00:00,T,1\n"
+                ),
+                "calendar_dates.txt": "service_id,date,exception_type\nall,20260403,1\n",
+            }
+        )
+        validator = health_fixture.StaticScheduleValidator(
+            "https://example.org/static", [("", "S"), ("R", "T")]
+        )
+        validator._load_schedule_from_bytes(archive)
+        self.assertEqual(validator.get_station("S"), "station")
+        self.assertIsNone(validator.get_station("T"))
+        self.assertEqual(validator.get_route_directions("S"), {"R": {1}, "Q": None})
+        self.assertEqual(validator.get_route_directions("T"), {"R": {0}})
+        sensor = self.sensor()
+        sensor.data._schedule_validator = validator
+        alerts = message()
+        add_alert(alerts, "Station closed", stop_id="station")
+        add_alert(alerts, "Other direction", route_id="R", direction_id=0)
+        sensor.data.alerts = ALERTS.build_alerts(alerts)
+        found = sensor._get_service_alerts([])
+        self.assertEqual([alert["header"] for alert in found], ["Station closed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

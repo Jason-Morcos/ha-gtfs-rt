@@ -19,6 +19,7 @@ from .feed import FeedAuthError, FeedFetchError, InvalidFeedError, fetch_feed
 
 _OPTIONAL_URLS = (
     "vehicle_position_url",
+    "service_alert_url",
     "static_schedule_url",
     "stop_arrivals_url_template",
 )
@@ -169,7 +170,7 @@ async def _validate_feed(hass, data):
         errors[CONF_NAME] = "invalid_name"
     if errors:
         return errors
-    for key in ("trip_update_url", "vehicle_position_url"):
+    for key in ("trip_update_url", "vehicle_position_url", "service_alert_url"):
         if not data.get(key):
             continue
         try:

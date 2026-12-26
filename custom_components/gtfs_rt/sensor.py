@@ -15,6 +15,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util import Throttle
 
+from .alerts import alert_attributes, build_alerts, matching_alerts
 from .availability import should_mark_entity_unavailable
 from .config import FEED_CONFIG_SCHEMA, normalize_feed_config
 from .const import (
@@ -22,6 +23,7 @@ from .const import (
     CONF_FEED_ID,
     CONF_HEADERS,
     CONF_ROUTE,
+    CONF_SERVICE_ALERT_URL,
     CONF_STATIC_SCHEDULE_URL,
     CONF_STOP_ID,
     CONF_STOP_ARRIVALS_URL_TEMPLATE,
@@ -63,6 +65,7 @@ ATTR_NEXT_DELAYED_BY = "Next bus delayed by"
 ATTR_NEXT_OCCUPANCY = "Next bus occupancy"
 ATTR_NEXT_TRACKING_SOURCE = "Next bus tracking source"
 ATTR_UPCOMING_DEPARTURES = "Upcoming departures"
+ATTR_SERVICE_ALERTS = "Service alerts"
 ATTR_SERVICE_STATUS = "Service status"
 ATTR_SERVICE_TODAY = "Service today"
 ATTR_SERVICE_EXPECTED_NOW = "Service expected now"
@@ -154,6 +157,7 @@ def _build_shared_data(config):
         config.get(CONF_STOP_ARRIVALS_URL_TEMPLATE),
         config.get(CONF_TRANSIT_API_KEY),
         transit_departures,
+        config.get(CONF_SERVICE_ALERT_URL),
     )
 
 
@@ -206,9 +210,9 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 class PublicTransportSensor(SensorEntity):
     """Implementation of a public transport sensor."""
 
-    # The departure list changes every minute; recording it bloats the
-    # recorder database without adding history that automations can use.
-    _unrecorded_attributes = frozenset({ATTR_UPCOMING_DEPARTURES})
+    # The departure list changes every minute and alert texts are long; recording
+    # them bloats the database without adding history that automations can use.
+    _unrecorded_attributes = frozenset({ATTR_SERVICE_ALERTS, ATTR_UPCOMING_DEPARTURES})
 
     def __init__(self, data, stop, route, name, unique_id, feed_id=None, feed_name=None, config_entry_id=None):
         self.data = data
@@ -346,7 +350,29 @@ class PublicTransportSensor(SensorEntity):
             attrs[ATTR_UPCOMING_DEPARTURES] = [
                 departure_attributes(detail) for detail in next_buses[:MAX_UPCOMING_DEPARTURES]
             ]
+        if getattr(self.data, "service_alert_url", None):
+            attrs[ATTR_SERVICE_ALERTS] = self._get_service_alerts(next_buses)
         return attrs
+
+    def _get_service_alerts(self, next_buses):
+        """Return the active alerts, or None when the feed could not be loaded."""
+        if self.data.alerts is None:
+            return None
+        now = dt_util.now()
+        station, route_directions = self.data.get_alert_context(self._stop)
+        language = self.hass.config.language or "en"
+        return [
+            alert_attributes(alert, now, language)
+            for alert in matching_alerts(
+                self.data.alerts,
+                stop_id=self._stop,
+                route_id=self._route,
+                departures=next_buses,
+                now=now,
+                station_id=station,
+                route_directions=route_directions,
+            )
+        ]
 
     def update(self):
         self.data.update()
@@ -365,9 +391,11 @@ class PublicTransportData:
         stop_arrivals_url_template=None,
         transit_api_key=None,
         transit_departures=None,
+        service_alert_url=None,
     ):
         self._trip_update_url = trip_update_url
         self._vehicle_position_url = vehicle_position_url
+        self.service_alert_url = service_alert_url
         self._headers = headers or {}
         self._monitored_departures = monitored_departures or []
         self._stop_arrivals_url_template = stop_arrivals_url_template
@@ -381,6 +409,9 @@ class PublicTransportData:
         self.info = {}
         self.last_trip_update_error = None
         self.vehicle_feed_error = None
+        # None when there is no alerts feed, or it could not be loaded.
+        self.alerts = None
+        self.alert_feed_error = None
         self._schedule_status = {}
         self._last_stop_arrival_info = {}
         self._stop_arrivals_routes_by_stop = {}
@@ -405,6 +436,15 @@ class PublicTransportData:
         if not self._schedule_validator:
             return None
         return self._schedule_validator.get_route_label(route_id)
+
+    def get_alert_context(self, stop_id):
+        """Return what the static schedule knows about matching alerts here."""
+        if not self._schedule_validator:
+            return None, {}
+        return (
+            self._schedule_validator.get_station(stop_id),
+            self._schedule_validator.get_route_directions(stop_id),
+        )
 
     def get_departure_error(self, route_id, stop_id):
         error = getattr(self, "_primary_trip_update_error", self.last_trip_update_error)
@@ -478,6 +518,9 @@ class PublicTransportData:
             }
         else:
             self._schedule_status = {}
+
+        if self.service_alert_url:
+            self._update_alerts()
 
     def _update_stop_arrival_statuses(self):
         self._stop_arrivals_error = None
@@ -841,6 +884,21 @@ class PublicTransportData:
                 )
 
         self.info = departure_times
+
+    def _update_alerts(self):
+        """Refresh service alerts; a failure never affects departures."""
+        try:
+            alerts = build_alerts(fetch_feed(self.service_alert_url, self._headers))
+        except FeedFetchError as err:
+            if self.alert_feed_error is None:
+                _LOGGER.warning("Unable to refresh service alerts (%s)", err)
+            self.alert_feed_error = str(err)
+            self.alerts = None
+            return
+        if self.alert_feed_error is not None:
+            _LOGGER.info("Service alerts feed is available again")
+        self.alert_feed_error = None
+        self.alerts = alerts
 
     def _get_vehicle_positions(self):
         try:
