@@ -5,6 +5,7 @@ import datetime as dt
 import io
 import logging
 import math
+import sys
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
@@ -472,7 +473,8 @@ class StaticScheduleValidator:
             for row in csv.DictReader(io.TextIOWrapper(trip_file, "utf-8-sig")):
                 route_id = row["route_id"]
                 if "" not in self._monitored_routes and route_id not in self._monitored_routes:
-                    other_trip_routes[row["trip_id"]] = route_id
+                    # National schedules have a million trips, on far fewer routes.
+                    other_trip_routes[row["trip_id"]] = sys.intern(route_id)
                     continue
                 trip_to_route_service[row["trip_id"]] = (route_id, row["service_id"])
                 if row.get("direction_id") in {"0", "1"}:

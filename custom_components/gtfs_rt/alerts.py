@@ -92,13 +92,15 @@ class RemovedTrips(list):
     """The removed trips in a feed, with every route and trip in it.
 
     ``trip_runs`` has the start date, start time and direction of each run of a
-    trip ID. ``route_ids`` has an empty ID if some trip's route is not known.
+    trip ID, and ``trip_routes`` the routes that the feed itself says it is on.
+    ``route_ids`` has an empty ID if some trip's route is not known.
     """
 
     def __init__(self):
         super().__init__()
         self.route_ids = set()
         self.trip_runs = IdIndex()
+        self.trip_routes = {}
 
 
 def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
@@ -109,11 +111,13 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
     omits its route, other runs of it or the ``vehicles`` index supply that.
     """
     removed = RemovedTrips()
-    trip_routes = {}
+    trip_routes = removed.trip_routes
     for entity in feed.entity:
-        trip = entity.trip_update.trip
-        if trip.trip_id and trip.route_id and not entity.is_deleted:
-            trip_routes.setdefault(trip.trip_id, set()).add(trip.route_id)
+        if entity.is_deleted or not entity.HasField("trip_update"):
+            continue
+        for trip in (entity.trip_update.trip, effective_trip(entity.trip_update)):
+            if trip.trip_id and trip.route_id:
+                trip_routes.setdefault(trip.trip_id, set()).add(trip.route_id)
     for entity in feed.entity:
         if entity.is_deleted or not entity.HasField("trip_update"):
             continue
@@ -241,9 +245,12 @@ def matching_alerts(
 
     def routes_of(reports) -> set[str]:
         """Return a trip's routes, by the schedule's own IDs if it has the trip."""
+        # Departures may have a public name for a route that the feed gives the ID of.
         return scheduled_routes(reports) or {
             report.route_id for report in reports if report.route_id
-        }
+        }.union(*(
+            feed_trip_routes.get(feed_trip_id(report.trip_id), ()) for report in reports
+        ))
 
     def directions_of(reports) -> set[int]:
         known = {report._direction_id for report in reports} - {None} or {
@@ -269,6 +276,7 @@ def matching_alerts(
     # The agency's own feed, like its schedule, has different IDs for different things.
     feed_routes = getattr(removed_trips, "route_ids", set())
     feed_trips = getattr(removed_trips, "trip_runs", IdIndex())
+    feed_trip_routes = getattr(removed_trips, "trip_routes", {})
 
     def same_route(left: str | None, right: str | None) -> bool:
         return route_directions.same(left, right) and (
@@ -280,15 +288,19 @@ def matching_alerts(
             left == right or not {left, right} <= feed_trips.keys()
         )
 
-    def feed_runs(trip_id: str | None):
-        """Return the runs that the feed has of a trip."""
+    def feed_trip_id(trip_id: str | None) -> str | None:
+        """Return the ID that the feed has for a trip, if it has the trip."""
         if not trip_id or trip_id in feed_trips:
-            return feed_trips.get(trip_id, ())
+            return trip_id
         found = feed_trips.similar(trip_id)
         # The schedule may know that the similar one is another trip.
         if len(found) == 1 and same_trip(trip_id, found[0]):
-            return feed_trips[found[0]]
-        return ()
+            return found[0]
+        return None
+
+    def feed_runs(trip_id: str | None):
+        """Return the runs that the feed has of a trip."""
+        return feed_trips.get(feed_trip_id(trip_id), ()) if trip_id else ()
 
     if route_id:
         routes = {route_id}

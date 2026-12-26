@@ -620,6 +620,24 @@ class AlertMatchingTests(unittest.TestCase):
             selector = {"trip": {"trip_id": trip_id}}
             self.assert_match(expected, selector, [departure()], removed_trips=removed)
 
+    def test_feed_gives_the_route_id_of_a_departure_with_a_public_route_name(self):
+        updates = message()
+        for trip_id, route in (("t", "R"), ("x", "Q")):
+            trip = updates.entity.add(id=trip_id).trip_update.trip
+            trip.trip_id, trip.route_id = trip_id, route
+        removed = ALERTS.build_removed_trips(updates)
+        for trip_id in ("t", "1_t"):
+            departures = [departure("7", trip_id)]
+            for route, expected in (("R", True), ("7", True), ("Q", False)):
+                self.assert_match(
+                    expected, {"route_id": route}, departures, removed_trips=removed
+                )
+        # A schedule that has the trip outweighs this.
+        self.assert_match(
+            False, {"route_id": "R"}, [departure("7")], removed_trips=removed,
+            stop_trips={"t": "S7"}, route_directions={"S7": None},
+        )
+
     def test_undated_original_of_a_duplicate_is_not_a_run(self):
         updates = message()
         trip = updates.entity.add(id="t").trip_update.trip
