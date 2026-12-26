@@ -333,11 +333,11 @@ class StaticScheduleValidator:
         )
 
     def get_route_agencies(self) -> IdIndex:
-        """Return the agency of each monitored route that declares one."""
+        """Return the agency of each route that declares one."""
         return self._route_agencies
 
     def get_route_types(self) -> IdIndex:
-        """Return the GTFS mode of each monitored route that declares one."""
+        """Return the GTFS mode of each route that declares one."""
         return self._route_types
 
     def get_stop_trips(self, stop_id: str) -> IdIndex:
@@ -424,12 +424,12 @@ class StaticScheduleValidator:
             for row in csv.DictReader(io.TextIOWrapper(route_file, "utf-8-sig")):
                 route_id = row["route_id"]
                 route_ids.add(route_id)
+                if row.get("agency_id"):
+                    self._route_agencies[route_id] = row["agency_id"]
+                if (row.get("route_type") or "").strip().isdecimal():
+                    self._route_types[route_id] = int(row["route_type"])
                 if "" in self._monitored_routes or route_id in self._monitored_routes:
                     self._route_ids.add(route_id)
-                    if row.get("agency_id"):
-                        self._route_agencies[route_id] = row["agency_id"]
-                    if (row.get("route_type") or "").strip().isdecimal():
-                        self._route_types[route_id] = int(row["route_type"])
                     self._route_labels[route_id] = (
                         row.get("route_short_name")
                         or row.get("route_long_name")

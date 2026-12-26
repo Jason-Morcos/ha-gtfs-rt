@@ -201,9 +201,11 @@ class VehicleIndex(dict):
         One incomplete VehiclePosition is not evidence that several known
         frequency/service-day instances share its route, position or occupancy.
         """
+        known = self._trip_instances.get(trip_id, set()) | {
+            key for key, _ in self._by_trip_id.get(trip_id, ())
+        }
         compatible = [
-            instance for instance in self._trip_instances.get(trip_id, ())
-            if not _conflicts(instance, observed_key)
+            instance for instance in known if not _conflicts(instance, observed_key)
         ]
         return any(
             len({instance[index] for instance in compatible if instance[index]}) > 1

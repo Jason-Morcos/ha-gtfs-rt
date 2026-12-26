@@ -261,6 +261,15 @@ class UpstreamFeedTests(unittest.TestCase):
         self.assertEqual(found["08:10:00"].latitude, 5)
         self.assertIsNone(found["08:00:00"])
 
+    def test_incomplete_report_may_be_of_a_run_that_only_vehicles_show(self):
+        self.add_trip("f", start_time="08:10:00")
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "a", "f", 1, start_time="08:00:00")
+        self.add_vehicle(vehicles, "b", "f", 5)
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertIsNone(detail.position)
+        self.assertIsNone(detail.occupancy)
+
     def test_report_from_another_day_does_not_hide_the_only_fitting_one(self):
         self.add_trip("f", start_date="20260403").vehicle.id = "named"
         vehicles = pb.FeedMessage()

@@ -243,10 +243,41 @@ class AlertMatchingTests(unittest.TestCase):
             )
             routes = ALERTS.IdIndex({here: None}, known)
             self.assert_match(False, {"route_id": "7"}, route_directions=routes)
+            agencies = {here: "A", next(iter(known - {here})): "B"}
             for settled in ({"stop_id": "S"}, {"agency_id": "A"}):
                 self.assert_match(
-                    True, {"route_id": "7", **settled}, route_directions=routes
+                    True,
+                    {"route_id": "7", **settled},
+                    route_directions=routes,
+                    route_agencies=agencies,
                 )
+
+    def test_ambiguous_route_does_not_settle_an_ambiguous_trip(self):
+        known = frozenset({"1_R", "2_R"})
+        context = {
+            "stop_trips": ALERTS.IdIndex(
+                {"1_t": "1_R", "2_t": "2_R"}, frozenset({"1_t", "2_t"})
+            ),
+            "route_agencies": {"1_R": "A", "2_R": "B"},
+        }
+        trip = {"trip": {"trip_id": "t", "route_id": "R"}}
+        for number, agency in (("1", "A"), ("2", "B")):
+            route = number + "_R"
+            here = {
+                "route": route,
+                "departures": [departure(route, number + "_t")],
+                "route_directions": ALERTS.IdIndex({route: None}, known),
+                **context,
+            }
+            for alert in (trip, {"route_id": "R"}):
+                self.assert_match(False, alert, **here)
+                self.assert_match(False, {**alert, "stop_id": "S"}, **here)
+                for other in ("A", "B"):
+                    self.assert_match(
+                        other == agency, {**alert, "agency_id": other}, **here
+                    )
+            exact = {"trip": {"trip_id": number + "_t"}}
+            self.assert_match(True, exact, **here)
 
     def test_station_alert_stays_off_the_platform_of_the_other_direction(self):
         feed = message()
@@ -285,6 +316,13 @@ class AlertMatchingTests(unittest.TestCase):
             )
         self.assert_match(
             True, {"route_id": "7", "stop_id": "S"}, route="1_7", route_directions=two
+        )
+        self.assert_match(
+            False,
+            {"route_id": "7", "stop_id": "S"},
+            route="1_7",
+            route_directions=two,
+            stop_trips={"a": "1_7", "b": "2_7"},
         )
 
     def test_exact_trip_on_another_scheduled_route_does_not_match(self):
