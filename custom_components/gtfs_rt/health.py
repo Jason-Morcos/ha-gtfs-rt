@@ -14,6 +14,7 @@ import requests
 
 from .const import REQUEST_TIMEOUT
 from .net import get_with_safe_redirects
+from .realtime import IdIndex
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,9 +108,9 @@ class StaticScheduleValidator:
         self._stations: dict[str, str] = {}
         # A None direction means some trips of the route do not declare one.
         self._directions: dict[tuple[str, str], set[int | None]] = defaultdict(set)
-        self._route_agencies: dict[str, str] = {}
-        self._route_types: dict[str, int] = {}
-        self._stop_trips: dict[str, dict[str, str]] = defaultdict(dict)
+        self._route_agencies: IdIndex = IdIndex()
+        self._route_types: IdIndex = IdIndex()
+        self._stop_trips: dict[str, IdIndex] = defaultdict(IdIndex)
         self._route_stop_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._untimed_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._frequency_windows_by_service: dict[tuple[str, str, str], list[FrequencyWindow]] = defaultdict(list)
@@ -309,25 +310,25 @@ class StaticScheduleValidator:
         """Return the station a stop is a platform of."""
         return self._stations.get(stop_id)
 
-    def get_route_directions(self, stop_id: str) -> dict[str, set[int] | None]:
+    def get_route_directions(self, stop_id: str) -> IdIndex:
         """Return the monitored routes at a stop, with their directions if known."""
-        return {
+        return IdIndex({
             route: None if None in directions else directions
             for (route, stop), directions in self._directions.items()
             if stop == stop_id
-        }
+        })
 
-    def get_route_agencies(self) -> dict[str, str]:
+    def get_route_agencies(self) -> IdIndex:
         """Return the agency of each monitored route that declares one."""
         return self._route_agencies
 
-    def get_route_types(self) -> dict[str, int]:
+    def get_route_types(self) -> IdIndex:
         """Return the GTFS mode of each monitored route that declares one."""
         return self._route_types
 
-    def get_stop_trips(self, stop_id: str) -> dict[str, str]:
+    def get_stop_trips(self, stop_id: str) -> IdIndex:
         """Return the monitored trips that serve a stop, with their route."""
-        return self._stop_trips.get(stop_id, {})
+        return self._stop_trips.get(stop_id) or IdIndex()
 
     def _can_serve_stale(self, now: dt.datetime) -> bool:
         return (

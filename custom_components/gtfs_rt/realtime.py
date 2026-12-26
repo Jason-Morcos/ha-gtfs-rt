@@ -281,6 +281,41 @@ def has_numeric_prefix(value: str | None) -> bool:
     return bool(separator and prefix.isdigit())
 
 
+def same_id(left: str | None, right: str | None) -> bool:
+    """Compare IDs across providers, one of which may add an agency prefix."""
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    if has_numeric_prefix(left) and has_numeric_prefix(right):
+        return False
+    return normalize_prefixed_id(left) == normalize_prefixed_id(right)
+
+
+class IdIndex(dict):
+    """Values by ID, also found by an ID that another provider has prefixed."""
+
+    _aliases = None
+
+    def lookup(self, key: str | None):
+        """Return the value, or None when the ID is unknown or ambiguous."""
+        if not key:
+            return None
+        if key in self:
+            return self[key]
+        # Built on the first miss, once the index has been filled.
+        if self._aliases is None:
+            self._aliases = {}
+            for known in self:
+                self._aliases.setdefault(normalize_prefixed_id(known), []).append(known)
+        found = [
+            known
+            for known in self._aliases.get(normalize_prefixed_id(key), ())
+            if same_id(known, key)
+        ]
+        return self[found[0]] if len(found) == 1 else None
+
+
 def route_id_matches(configured_route: str, observed_route: str | None) -> bool:
     """Match a configured route id against a provider route id."""
     if not configured_route:

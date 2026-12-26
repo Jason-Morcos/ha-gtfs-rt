@@ -227,6 +227,13 @@ class AlertMatchingTests(unittest.TestCase):
         skipping = self.removed("S", relationship=pb.TripDescriptor.SCHEDULED)
         self.assert_match(True, alert, route="R", removed_trips=skipping)
         self.assert_match(True, alert, removed_trips=skipping)
+        # The trip updates feed may leave out the route that the alert names.
+        no_route = self.removed(
+            "S", relationship=pb.TripDescriptor.SCHEDULED, route=""
+        )
+        with_route = {"trip": {"trip_id": "x", "route_id": "R"}}
+        self.assert_match(True, with_route, removed_trips=no_route)
+        self.assert_match(True, with_route, route="R", removed_trips=no_route)
         self.assert_match(False, alert, route="R", stop="kept", removed_trips=skipping)
 
     def test_agency_mode_and_empty_selectors(self):
@@ -260,6 +267,10 @@ class AlertMatchingTests(unittest.TestCase):
         towards = {"stop_id": "S", "agency_id": "B", "direction_id": 0}
         self.assert_match(False, towards, **context)
         self.assert_match(True, {**towards, "direction_id": 1}, **context)
+        # For a trip, it is the trip's own route that counts.
+        for direction, expected in ((0, False), (1, True)):
+            trip = {"trip": {"trip_id": "t", "direction_id": direction}}
+            self.assert_match(expected, trip, [departure("bus")], **context)
 
     def test_mode_restricts_a_stop_alert_when_the_schedule_knows_it(self):
         bus = {"stop_id": "S", "route_type": 3}
@@ -276,8 +287,14 @@ class AlertMatchingTests(unittest.TestCase):
         self.assert_match(False, bus, [departure("R")], **types)
         # Another provider may prefix the route that the schedule knows.
         self.assert_match(False, bus, [departure("1_R")], **types)
-        # The route is more specific than the mode next to it.
-        self.assert_match(True, {"route_id": "R", "route_type": 3}, route="R", **types)
+        # Naming a route does not drop the other fields.
+        self.assert_match(False, {"route_id": "R", "route_type": 3}, route="R", **types)
+        self.assert_match(
+            False,
+            {"route_id": "2_7", "agency_id": "B"},
+            route="7",
+            route_agencies={"7": "A"},
+        )
 
     def test_active_periods_and_deleted_alerts(self):
         ts = int(NOW.timestamp())
