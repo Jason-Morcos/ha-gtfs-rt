@@ -341,6 +341,10 @@ class IdIndex(dict):
         own, others = (index._by_alias().get(alias, ()) for index in (self, self.others))
         return [known for known in {*own, *others} if same_id(known, key)]
 
+    def prepare(self) -> None:
+        """Get ready for lookups, once the index has been filled."""
+        self._by_alias()
+
     def _by_alias(self) -> dict[str, list[str]]:
         # Built on the first miss, once the index has been filled.
         if self._aliases is None:

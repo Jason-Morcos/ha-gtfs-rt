@@ -105,10 +105,15 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
     """Return the trips a TripUpdates feed takes away from riders.
 
     DELETED trips are left out: GTFS-realtime says not to tell riders about them.
-    As for departures, a stop has to be identified by its stop_id, and the
-    ``vehicles`` index supplies the route when a trip omits it.
+    As for departures, a stop has to be identified by its stop_id. When a trip
+    omits its route, other runs of it or the ``vehicles`` index supply that.
     """
     removed = RemovedTrips()
+    trip_routes = {}
+    for entity in feed.entity:
+        trip = entity.trip_update.trip
+        if trip.trip_id and trip.route_id and not entity.is_deleted:
+            trip_routes.setdefault(trip.trip_id, set()).add(trip.route_id)
     for entity in feed.entity:
         if entity.is_deleted or not entity.HasField("trip_update"):
             continue
@@ -119,6 +124,10 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
                 (known.start_date, _padded(known.start_time), direction)
             )
         route_id = trip.route_id
+        for known in (trip, entity.trip_update.trip):
+            routes = trip_routes.get(known.trip_id, ())
+            if not route_id and len(routes) == 1:
+                route_id, = routes
         if not route_id and vehicles is not None:
             route_id = vehicles.route_for(entity.trip_update)
         removed.route_ids.add(route_id)
@@ -144,6 +153,7 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
                     trip.direction_id if trip.HasField("direction_id") else None,
                 )
             )
+    removed.trip_runs.prepare()
     return removed
 
 

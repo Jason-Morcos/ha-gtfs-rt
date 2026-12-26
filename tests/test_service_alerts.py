@@ -585,6 +585,19 @@ class AlertMatchingTests(unittest.TestCase):
             alert = {"trip": {"trip_id": "t", "start_date": date}}
             self.assert_match(expected, alert, here, route="1_R", removed_trips=feed)
 
+    def test_other_runs_supply_the_route_of_a_cancelled_run(self):
+        feed = message()
+        for start, route in (("12:00:00", "R"), ("12:10:00", "")):
+            trip = feed.entity.add(id=start).trip_update.trip
+            trip.trip_id, trip.start_time, trip.route_id = "F", start, route
+        trip.schedule_relationship = trip.CANCELED
+        feed.entity[1].trip_update.stop_time_update.add(stop_id="S")
+        alert = {"trip": {"trip_id": "F", "start_time": "12:10:00"}}
+        for route, expected in (("R", True), ("Q", False)):
+            removed = ALERTS.build_removed_trips(feed)
+            self.assertEqual(removed.route_ids, {"R"})
+            self.assert_match(expected, alert, route=route, removed_trips=removed)
+
     def test_stops_share_one_index_of_the_other_ids(self):
         others = REALTIME.IdIndex({"1_a": "R", "2_a": "Q", "1_b": "R"})
         stops = [REALTIME.IdIndex({"1_a": "R"}, others), REALTIME.IdIndex({}, others)]
@@ -1295,6 +1308,17 @@ class AlertSensorTests(unittest.TestCase):
             "https://example.org/static", [("", "S"), ("R", "T")]
         )
         validator._load_schedule_from_bytes(archive)
+        # Loading a schedule leaves no slow work for when alerts are shown.
+        for index in (
+            validator.get_trip_directions(),
+            validator.get_trip_directions().others,
+            validator.get_route_types(),
+            validator.get_route_types().others,
+            validator.get_route_agencies(),
+            validator.get_stop_trips("S"),
+            validator.get_station_trips("S"),
+        ):
+            self.assertIsNotNone(index._aliases)
         self.assertEqual(validator.get_station("S"), "station")
         self.assertIsNone(validator.get_station("T"))
         self.assertEqual(validator.get_route_directions("S"), {"R": {1}, "Q": None})

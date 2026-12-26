@@ -566,6 +566,12 @@ class StaticScheduleValidator:
         self._trip_directions = IdIndex(trip_directions, others)
         for trips in self._stop_trips.values():
             trips.others = others
+        # Take the time for this now, in a thread, and not when alerts are shown.
+        for index in (
+            route_ids, self._route_types, self._route_agencies, self._trip_directions, others,
+            *self._stop_trips.values(), *self._station_trips.values(),
+        ):
+            index.prepare()
 
         for row in self._rows(archive, "calendar.txt"):
             weekdays = {
