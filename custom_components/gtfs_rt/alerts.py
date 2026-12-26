@@ -120,9 +120,10 @@ def build_removed_trips(feed, vehicles=None) -> RemovedTrips:
         trip = effective_trip(entity.trip_update)
         for known in (trip, entity.trip_update.trip):
             direction = known.direction_id if known.HasField("direction_id") else None
-            removed.trip_runs.setdefault(known.trip_id, set()).add(
-                (known.start_date, _padded(known.start_time), direction)
-            )
+            runs = removed.trip_runs.setdefault(known.trip_id, set())
+            # A duplicate that does not date its original tells of no run of it.
+            if known.start_date or known.trip_id == trip.trip_id:
+                runs.add((known.start_date, _padded(known.start_time), direction))
         route_id = trip.route_id
         for known in (trip, entity.trip_update.trip):
             routes = trip_routes.get(known.trip_id, ())
@@ -435,12 +436,17 @@ def matching_alerts(
         candidates = trips
         if selector.trip_id:
             candidates = trips_by_id.get(normalize_prefixed_id(selector.trip_id), ())
-        wanted = (selector.trip_start_date, selector.trip_start_time)
+        wanted = (
+            selector.trip_start_date, selector.trip_start_time, selector.direction_id
+        )
 
         def may_run(trip_id) -> bool:
             """Return whether the feed has a run of this trip that the alert may mean."""
             return any(
-                all(not (one and other) or one == other for one, other in zip(wanted, run))
+                all(
+                    one in (None, "") or other in (None, "") or one == other
+                    for one, other in zip(wanted, run)
+                )
                 for run in feed_trips[trip_id]
             )
 

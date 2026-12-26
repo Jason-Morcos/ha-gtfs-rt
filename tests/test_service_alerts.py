@@ -610,6 +610,54 @@ class AlertMatchingTests(unittest.TestCase):
             alert = {"trip": {"trip_id": "t", "start_date": date}}
             self.assert_match(expected, alert, here, route="1_R", removed_trips=feed)
 
+    def test_undated_original_of_a_duplicate_is_not_a_run(self):
+        updates = message()
+        trip = updates.entity.add(id="t").trip_update.trip
+        trip.trip_id, trip.start_date = "t", "20260403"
+        duplicate = updates.entity.add(id="extra").trip_update
+        duplicate.trip.trip_id = "t"
+        duplicate.trip.schedule_relationship = duplicate.trip.DUPLICATED
+        duplicate.trip_properties.trip_id = "extra_t"
+        duplicate.trip_properties.start_date = "20260403"
+        removed = ALERTS.build_removed_trips(updates)
+        for date, expected in (("20260402", False), ("20260403", True)):
+            selector = {"trip": {"trip_id": "t", "start_date": date}}
+            self.assert_match(expected, selector, [departure()], removed_trips=removed)
+
+    def test_vehicle_that_names_no_run_does_not_supply_a_cancelled_route(self):
+        updates = message()
+        for time in ("08:00:00", "08:10:00"):
+            trip = updates.entity.add(id=time).trip_update.trip
+            trip.trip_id, trip.start_time = "f", time
+        trip.schedule_relationship = trip.CANCELED
+        positions = message()
+        vehicle = positions.entity.add(id="v").vehicle
+        vehicle.trip.trip_id, vehicle.trip.route_id = "f", "R"
+        for times, expected in ((2, ""), (1, "R")):
+            feed = message()
+            feed.entity.extend(updates.entity[-times:])
+            vehicles = SENSOR.PublicTransportData._bind_vehicles(
+                feed, SENSOR.VehicleIndex(positions)
+            )
+            removed, = ALERTS.build_removed_trips(feed, vehicles)
+            self.assertEqual(removed.route_id, expected)
+
+    def test_direction_in_the_feed_tells_similar_trips_apart(self):
+        updates = message()
+        for trip_id, direction in (("1_t", 0), ("2_t", 1)):
+            trip = updates.entity.add(id=trip_id).trip_update.trip
+            trip.trip_id, trip.direction_id = trip_id, direction
+        removed = ALERTS.build_removed_trips(updates)
+        departures = [departure(trip="1_t")]
+        for selector, expected in (
+            ({"trip_id": "t", "direction_id": 0}, True),
+            ({"trip_id": "t", "direction_id": 1}, False),
+            ({"trip_id": "t"}, False),
+        ):
+            self.assert_match(
+                expected, {"trip": selector}, departures, removed_trips=removed
+            )
+
     def test_other_runs_supply_the_route_of_a_cancelled_run(self):
         feed = message()
         for start, route in (("12:00:00", "R"), ("12:10:00", "")):

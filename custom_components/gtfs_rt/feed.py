@@ -189,7 +189,7 @@ class VehicleIndex(dict):
         for candidates in (named, exact, reports):
             if len(candidates) == 1:
                 (observed_key, value), = candidates
-                if not self._is_ambiguous(trip.trip_id, observed_key):
+                if not self._is_ambiguous(trip, observed_key):
                     return value
         return None
 
@@ -206,7 +206,7 @@ class VehicleIndex(dict):
                 for key, value in self._by_trip_id.get(trip.trip_id, ())
                 if value.route_id
                 and not _conflicts(trip_key(trip), key)
-                and not self._is_ambiguous(trip.trip_id, key)
+                and not self._is_ambiguous(trip, key)
             }
             if len(routes) == 1:
                 return routes.pop()
@@ -220,19 +220,22 @@ class VehicleIndex(dict):
         """
         reports = self._reports(trip)
         return all(value.vehicle_id != vehicle_id for _, value in reports) and any(
-            value.is_useful and not self._is_ambiguous(trip.trip_id, key)
+            value.is_useful and not self._is_ambiguous(trip, key)
             for key, value in reports
         )
 
-    def _is_ambiguous(self, trip_id, observed_key):
+    def _is_ambiguous(self, trip, observed_key):
         """Return whether a report could belong to several known runs of a trip.
 
         One incomplete VehiclePosition is not evidence that several known
         frequency/service-day instances share its route, position or occupancy.
         """
-        known = self._trip_instances.get(trip_id, set()) | {
-            key for key, _ in self._by_trip_id.get(trip_id, ())
+        known = self._trip_instances.get(trip.trip_id, set()) | {
+            key for key, _ in self._by_trip_id.get(trip.trip_id, ())
         }
+        if trip.schedule_relationship == trip.CANCELED:
+            # Cancelled runs are not among the instances, which are departures.
+            known.add(trip_key(trip))
         compatible = [
             instance for instance in known if not _conflicts(instance, observed_key)
         ]
