@@ -250,6 +250,17 @@ class UpstreamFeedTests(unittest.TestCase):
         index.set_trip_instances(trips)
         self.assertIsNone(index.for_trip(trips[0], "named"))
 
+    def test_ambiguous_report_does_not_displace_the_assigned_vehicle(self):
+        self.add_trip("f", start_time="08:00:00")
+        self.add_trip("f", start_time="08:10:00").vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "previous-trip", 5)
+        self.add_vehicle(vehicles, "other", "f", 1)
+        details = self.refresh_with_vehicles(vehicles)["R"]["S"]
+        found = {detail.trip_start_time: detail.position for detail in details}
+        self.assertEqual(found["08:10:00"].latitude, 5)
+        self.assertIsNone(found["08:00:00"])
+
     def test_report_from_another_day_does_not_hide_the_only_fitting_one(self):
         self.add_trip("f", start_date="20260403").vehicle.id = "named"
         vehicles = pb.FeedMessage()

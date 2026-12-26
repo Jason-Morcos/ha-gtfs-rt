@@ -341,7 +341,7 @@ class StaticScheduleValidator:
         return self._route_types
 
     def get_stop_trips(self, stop_id: str) -> IdIndex:
-        """Return the monitored trips that serve a stop, with their route."""
+        """Return the trips that serve a stop, with their route."""
         return self._stop_trips.get(stop_id) or IdIndex()
 
     def _can_serve_stale(self, now: dt.datetime) -> bool:
@@ -417,7 +417,7 @@ class StaticScheduleValidator:
 
         trip_to_route_service: dict[str, tuple[str, str]] = {}
         trip_directions: dict[str, int] = {}
-        trip_ids: list[str] = []
+        other_trip_routes: dict[str, str] = {}
 
         route_ids = set()
         with archive.open("routes.txt") as route_file:
@@ -449,8 +449,8 @@ class StaticScheduleValidator:
         with archive.open("trips.txt") as trip_file:
             for row in csv.DictReader(io.TextIOWrapper(trip_file, "utf-8-sig")):
                 route_id = row["route_id"]
-                trip_ids.append(row["trip_id"])
                 if "" not in self._monitored_routes and route_id not in self._monitored_routes:
+                    other_trip_routes[row["trip_id"]] = route_id
                     continue
                 trip_to_route_service[row["trip_id"]] = (route_id, row["service_id"])
                 if row.get("direction_id") in {"0", "1"}:
@@ -475,6 +475,9 @@ class StaticScheduleValidator:
                 trip_id = row["trip_id"]
                 trip_details = trip_to_route_service.get(trip_id)
                 if trip_details is None:
+                    # Tells which cancellations at the stop are of other routes.
+                    if row["stop_id"] in self._monitored_stops and trip_id in other_trip_routes:
+                        self._stop_trips[row["stop_id"]][trip_id] = other_trip_routes[trip_id]
                     continue
 
                 stop_id = row["stop_id"]
@@ -527,7 +530,10 @@ class StaticScheduleValidator:
         here = {trip_id for trips in self._stop_trips.values() for trip_id in trips}
         similar = {normalize_prefixed_id(trip_id) for trip_id in here}
         others = frozenset(
-            trip_id for trip_id in trip_ids if normalize_prefixed_id(trip_id) in similar
+            trip_id
+            for trip_ids in (trip_to_route_service, other_trip_routes)
+            for trip_id in trip_ids
+            if normalize_prefixed_id(trip_id) in similar
         )
         self._trip_directions = IdIndex(trip_directions, others)
         for trips in self._stop_trips.values():

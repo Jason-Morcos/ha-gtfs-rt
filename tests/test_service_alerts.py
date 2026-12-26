@@ -777,6 +777,37 @@ class AlertSensorTests(unittest.TestCase):
                     found = sensor._get_service_alerts([departure("R", "2_7")])
                     self.assertEqual(len(found), expected)
 
+    def test_schedule_keeps_another_routes_cancellation_off_a_shared_stop(self):
+        archive = health_fixture.build_archive(
+            {
+                "routes.txt": "route_id,route_short_name\nR,1\nQ,2\n",
+                "stops.txt": "stop_id\nS\n",
+                "trips.txt": "route_id,service_id,trip_id\nR,all,r\nQ,all,q\n",
+                "stop_times.txt": (
+                    "trip_id,departure_time,stop_id,stop_sequence\n"
+                    "r,08:00:00,S,1\nq,08:00:00,S,1\n"
+                ),
+                "calendar_dates.txt": "service_id,date,exception_type\nall,20260403,1\n",
+            }
+        )
+        sensor = self.sensor()
+        validator = health_fixture.StaticScheduleValidator(
+            "https://example.org/static", [("R", "S")]
+        )
+        validator._load_schedule_from_bytes(archive)
+        validator._last_refresh = NOW
+        sensor.data._schedule_validator = validator
+        for trip_id, expected in (("q", 0), ("r", 1)):
+            feed = message()
+            trip = feed.entity.add(id="x").trip_update.trip
+            trip.trip_id, trip.schedule_relationship = trip_id, trip.CANCELED
+            sensor.data.removed_trips = ALERTS.build_removed_trips(feed)
+            alerts = message()
+            add_alert(alerts, stop_id="S", trip={"trip_id": trip_id})
+            sensor.data.alerts = ALERTS.build_alerts(alerts)
+            with self.subTest(trip_id=trip_id):
+                self.assertEqual(len(sensor._get_service_alerts([])), expected)
+
     def test_attribute_is_absent_when_not_configured(self):
         sensor = self.sensor(url=None)
         self.update(sensor.data, AssertionError("alerts must not be fetched"))

@@ -187,12 +187,12 @@ class VehicleIndex(dict):
     def is_unresolved(self, trip, vehicle_id):
         """Return whether only vehicles other than this one report the trip.
 
-        Then the vehicle is known to be elsewhere, unlike when nothing reports
-        the trip or this vehicle does without saying which run it is on.
+        Then the vehicle is known to be elsewhere, unlike when this vehicle
+        reports the trip or no report is certain to be about this run.
         """
         reports = self._reports(trip)
-        return bool(reports) and all(
-            value.vehicle_id != vehicle_id for _, value in reports
+        return all(value.vehicle_id != vehicle_id for _, value in reports) and any(
+            not self._is_ambiguous(trip.trip_id, key) for key, _ in reports
         )
 
     def _is_ambiguous(self, trip_id, observed_key):
