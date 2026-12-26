@@ -255,6 +255,16 @@ class UpstreamFeedTests(unittest.TestCase):
         self.assertIsNone(detail.position)
         self.assertIsNone(detail.occupancy)
 
+    def test_named_vehicle_may_report_more_of_the_run_than_the_trip(self):
+        self.add_trip("f", start_date="20260403").vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "f", 1, start_time="08:00:00")
+        self.add_vehicle(vehicles, "other", "f", 5)
+        for entity in vehicles.entity:
+            entity.vehicle.trip.start_date = "20260403"
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 1)
+
     def test_vehicle_outage_does_not_break_trips_and_recovery_clears_status(self):
         self.add_trip()
         self.data._vehicle_position_url = "https://example.org/vehicles"

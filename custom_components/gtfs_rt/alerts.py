@@ -183,55 +183,50 @@ def matching_alerts(
     if not route_id:
         routes.update(trip.route_id for trip in here if trip.route_id)
 
+    def fits_route(selector: AlertSelector, route: str | None) -> bool:
+        """Compare with what the schedule knows about one route at this stop."""
+        agency = _lookup(route, route_agencies)
+        mode = _basic_mode(_lookup(route, route_types))
+        directions = _lookup(route, route_directions)
+        wanted_mode = _basic_mode(selector.route_type)
+        # Hide an alert only when the schedule proves that it is for others.
+        return not (
+            (selector.agency_id and agency and agency != selector.agency_id)
+            or (None not in (wanted_mode, mode) and mode != wanted_mode)
+            or (
+                selector.direction_id is not None
+                and directions is not None
+                and selector.direction_id not in directions
+            )
+        )
+
     def matches(selector: AlertSelector) -> bool:
         if selector.stop_id and selector.stop_id not in stop_ids:
             return False
-        if selector.route_id:
-            if route_id:
-                if not route_id_matches(route_id, selector.route_id):
-                    return False
+        candidates = routes or {None}
+        if selector.route_id and route_id:
+            if not route_id_matches(route_id, selector.route_id):
+                return False
+        elif selector.route_id:
+            candidates = {r for r in routes if _same_id(r, selector.route_id)}
             # Without a configured route, any route at an affected stop counts. A
             # station's other platforms may have routes that do not come here.
-            elif selector.stop_id != stop_id and not any(
-                _same_id(route, selector.route_id) for route in routes
-            ):
-                return False
-        if selector.names_trip:
-            placed = []
-            if selector.stop_id == stop_id:
-                placed = placed_by_stop
-            elif selector.stop_id or selector.route_id:
-                placed = placed_by_route
-            # All of these are on the configured route, whatever a provider calls it.
-            if not any(
-                _is_trip(selector, reports, check_route=not route_id)
-                for reports in [*trips, *((trip,) for trip in placed)]
-            ):
-                return False
-        if selector.agency_id:
-            agencies = {_for_route(route, route_agencies or {}) for route in routes}
-            # Hide another agency's alert only when the schedule proves it.
-            if agencies and not agencies & {selector.agency_id, None}:
-                return False
-        if selector.route_type is not None:
-            modes = {_basic_mode(_for_route(route, route_types or {})) for route in routes}
-            wanted = _basic_mode(selector.route_type)
-            # Hide another mode's alert only when the schedule proves it.
-            if modes and not modes & {wanted, None} and wanted is not None:
-                return False
-        if selector.direction_id is None:
+            if not candidates and selector.stop_id == stop_id:
+                candidates = {selector.route_id}
+        # One route has to satisfy the whole selector.
+        if not any(fits_route(selector, route) for route in candidates):
+            return False
+        if not selector.names_trip:
             return True
-        directions = [
-            known
-            for route, known in route_directions.items()
-            if (not route_id or route == route_id)
-            and (not selector.route_id or _same_id(route, selector.route_id))
-        ]
-        # Hide another direction's alert only when the schedule proves it.
-        return (
-            not directions
-            or None in directions
-            or any(selector.direction_id in known for known in directions)
+        placed = []
+        if selector.stop_id == stop_id:
+            placed = placed_by_stop
+        elif selector.stop_id or selector.route_id:
+            placed = placed_by_route
+        # All of these are on the configured route, whatever a provider calls it.
+        return any(
+            _is_trip(selector, reports, check_route=not route_id)
+            for reports in [*trips, *((trip,) for trip in placed)]
         )
 
     return [
@@ -301,7 +296,7 @@ def _place_removed(removed, stop_id, route_id, routes, stop_trips):
 
     The answer is None when neither the feeds nor the schedule can tell.
     """
-    scheduled_route = (stop_trips or {}).get(removed.trip_id)
+    scheduled_route = _lookup(removed.trip_id, stop_trips)
     route = removed.route_id or scheduled_route or ""
     trip = replace(removed, route_id=route)
     if route_id and route and not route_id_matches(route_id, route):
@@ -348,18 +343,22 @@ def _same_id(left: str | None, right: str | None) -> bool:
         return False
     if left == right:
         return True
+    # A prefix is the only accepted difference; most IDs are rejected here.
+    if not (left.endswith(right) or right.endswith(left)):
+        return False
     if has_numeric_prefix(left) and has_numeric_prefix(right):
         return False
     return normalize_prefixed_id(left) == normalize_prefixed_id(right)
 
 
-def _for_route(route: str, values):
-    """Look up a route that another provider may have prefixed."""
-    if route in values:
-        return values[route]
-    return next(
-        (value for known, value in values.items() if _same_id(known, route)), None
-    )
+def _lookup(key: str | None, values):
+    """Look up an ID that another provider may have prefixed, if unambiguous."""
+    if not key or not values:
+        return None
+    if key in values:
+        return values[key]
+    found = [known for known in values if _same_id(known, key)]
+    return values[found[0]] if len(found) == 1 else None
 
 
 def _basic_mode(route_type: int | None) -> int | None:

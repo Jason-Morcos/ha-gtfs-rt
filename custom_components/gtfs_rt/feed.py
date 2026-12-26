@@ -173,9 +173,12 @@ class VehicleIndex(dict):
         }
         # When it leaves out which run it is on, an exact report of this run is
         # better evidence, and it cannot be told apart between several runs.
-        exact = {item for item in named if item[0] == key}
-        if exact or (any(key[1:]) and key in self._by_trip):
-            named = exact
+        agreeing = {
+            item for item in named
+            if all(not wanted or wanted == seen for wanted, seen in zip(key, item[0]))
+        }
+        if agreeing or (any(key[1:]) and key in self._by_trip):
+            named = agreeing
         if len(named) == 1:
             observed_key, value = named.pop()
             if not self._is_ambiguous(trip.trip_id, observed_key):

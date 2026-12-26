@@ -199,6 +199,15 @@ class AlertMatchingTests(unittest.TestCase):
                 False, {**trip, "route_id": "R"}, route="R", stop_trips={"z": "R"}, **context
             )
 
+    def test_cancelled_trip_id_may_be_prefixed(self):
+        feed = message()
+        trip = feed.entity.add(id="x").trip_update.trip
+        trip.trip_id, trip.schedule_relationship = "1_7", trip.CANCELED
+        context = {"route": "R", "removed_trips": ALERTS.build_removed_trips(feed)}
+        alert = {"trip": {"trip_id": "1_7"}}
+        self.assert_match(True, alert, stop_trips={"7": "R", "17": "R"}, **context)
+        self.assert_match(False, alert, stop_trips={"2_7": "R"}, **context)
+
     def test_cancellation_that_lists_only_other_stops(self):
         feed = message()
         update = feed.entity.add(id="x").trip_update
@@ -238,6 +247,19 @@ class AlertMatchingTests(unittest.TestCase):
             self.assert_match(
                 True, selector, [departure("R"), departure("Q")], **agencies
             )
+
+    def test_one_route_has_to_satisfy_the_whole_selector(self):
+        selector = {"stop_id": "S", "agency_id": "A", "route_type": 3}
+        context = {
+            "route_directions": {"rail": {0}, "bus": {1}},
+            "route_agencies": {"rail": "A", "bus": "B"},
+            "route_types": {"rail": 2, "bus": 3},
+        }
+        self.assert_match(False, selector, **context)
+        self.assert_match(True, {**selector, "agency_id": "B"}, **context)
+        towards = {"stop_id": "S", "agency_id": "B", "direction_id": 0}
+        self.assert_match(False, towards, **context)
+        self.assert_match(True, {**towards, "direction_id": 1}, **context)
 
     def test_mode_restricts_a_stop_alert_when_the_schedule_knows_it(self):
         bus = {"stop_id": "S", "route_type": 3}
