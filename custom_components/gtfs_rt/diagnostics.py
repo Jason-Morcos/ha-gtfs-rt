@@ -11,6 +11,7 @@ from .const import (
     DOMAIN,
     CONF_TRIP_UPDATE_URL,
     CONF_VEHICLE_POSITION_URL,
+    CONF_SERVICE_ALERT_URL,
     CONF_STATIC_SCHEDULE_URL,
     CONF_STOP_ARRIVALS_URL_TEMPLATE,
 )
@@ -58,6 +59,7 @@ def _stop_details(info, stop_id):
 async def async_get_config_entry_diagnostics(hass, entry):
     data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     info = data.info if data else {}
+    alerts = getattr(data, "alerts", None)
     departures = []
     for departure in entry.data.get(CONF_DEPARTURES, []):
         stop_id, route_id = departure[CONF_STOP_ID], departure.get(CONF_ROUTE) or ""
@@ -78,6 +80,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
             for key in (
                 CONF_TRIP_UPDATE_URL,
                 CONF_VEHICLE_POSITION_URL,
+                CONF_SERVICE_ALERT_URL,
                 CONF_STATIC_SCHEDULE_URL,
                 CONF_STOP_ARRIVALS_URL_TEMPLATE,
             )
@@ -88,6 +91,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
             "trip_update_error": data.last_trip_update_error if data else None,
             "primary_feed_error": getattr(data, "_primary_trip_update_error", None),
             "vehicle_feed_error": data.vehicle_feed_error if data else None,
+            "alert_feed_error": getattr(data, "alert_feed_error", None),
+            "alerts_in_feed": None if alerts is None else len(alerts),
             "transit_feed_error": getattr(data, "transit_feed_error", None),
             "routes_with_departures": len(_observed_routes(info)),
         },

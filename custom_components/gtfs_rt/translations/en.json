@@ -7,9 +7,10 @@
           "name": "Feed name",
           "trip_update_url": "Trip updates URL",
           "vehicle_position_url": "Vehicle positions URL",
+          "service_alert_url": "Service alerts URL",
           "static_schedule_url": "Static GTFS schedule URL",
           "stop_arrivals_url_template": "Stop arrivals URL template",
-          "headers": "HTTP headers",
+          "headers": "HTTP headers (sent to every feed URL above)",
           "transit_api_key": "Transit API key"
         }
       },
@@ -32,9 +33,10 @@
           "name": "Feed name",
           "trip_update_url": "Trip updates URL",
           "vehicle_position_url": "Vehicle positions URL",
+          "service_alert_url": "Service alerts URL",
           "static_schedule_url": "Static GTFS schedule URL",
           "stop_arrivals_url_template": "Stop arrivals URL template",
-          "headers": "HTTP headers",
+          "headers": "HTTP headers (sent to every feed URL above)",
           "transit_api_key": "Transit API key"
         }
       }

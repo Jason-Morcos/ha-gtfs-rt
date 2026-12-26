@@ -28,8 +28,6 @@ class TestEnvironment(unittest.TestCase):
                 return {"releases": cores}
             if package == "pytest-homeassistant":
                 return {"releases": plugins}
-            if package == "pytest-homeassistant-custom-component":
-                return {"releases": dict.fromkeys(ha_tests.LEGACY.values(), available)}
             return {"info": {"requires_python": ">=3.15.2"}}
 
         with patch.object(ha_tests, "metadata", metadata):
@@ -37,34 +35,11 @@ class TestEnvironment(unittest.TestCase):
             self.assertEqual(
                 rows, [{"core": v, "python": "3.15"} for v in [*recent, minimum]]
             )
-            plugins.clear()
+            for core in recent:
+                plugins[core] = [{"yanked": True}]
             with self.assertRaisesRegex(ValueError, "3 stable"):
                 ha_tests.matrix()
-
-    def test_yanked_legacy_plugins_cannot_supply_recent_or_minimum_rows(self):
-        available = [{"yanked": False}]
-        yanked = [{"yanked": True}]
-        releases = dict.fromkeys(
-            ["2026.12.3", "2026.11.3", "2026.10.4", "2026.9.4", "2025.6.0"], available
-        )
-        legacy = {"0.13.251": available, "0.13.375": yanked}
-
-        def metadata(package):
-            if package == "pytest-homeassistant-custom-component":
-                return {"releases": legacy}
-            if "/" not in package:
-                return {"releases": releases}
-            return {"info": {"requires_python": ">=3.14"}}
-
-        with patch.object(ha_tests, "metadata", metadata):
-            self.assertEqual(
-                [row["core"] for row in ha_tests.matrix()["include"]],
-                ["2026.12.3", "2026.11.3", "2026.9.4", "2025.6.0"],
-            )
-            del releases["2026.9.4"]
-            with self.assertRaisesRegex(ValueError, "3 stable"):
-                ha_tests.matrix()
-            legacy["0.13.251"] = yanked
+            plugins[minimum] = [{"yanked": True}]
             with self.assertRaisesRegex(ValueError, "minimum"):
                 ha_tests.matrix()
 
@@ -83,8 +58,6 @@ class TestEnvironment(unittest.TestCase):
         )
 
         def metadata(package):
-            if package == "pytest-homeassistant-custom-component":
-                return {"releases": dict.fromkeys(ha_tests.LEGACY.values(), available)}
             if "/" not in package:
                 return {"releases": releases}
             return {"info": {"requires_python": ">=3.14"}}
@@ -128,25 +101,20 @@ class TestEnvironment(unittest.TestCase):
                 manifest = components / domain / "manifest.json"
                 manifest.parent.mkdir(parents=True)
                 manifest.write_text(json.dumps({"requirements": [requirement]}))
-            for core, plugin in [
-                ("2030.1.0", "pytest-homeassistant==2030.1.0"),
-                ("2025.6.0", "pytest-homeassistant-custom-component==0.13.251"),
-            ]:
-                run.reset_mock()
-                ha_tests.install(core)
-                bootstrap, resolve, check = run.call_args_list
-                self.assertEqual(
-                    bootstrap.args[0][-2:], ["--no-deps", f"homeassistant=={core}"]
-                )
-                for item in (
-                    f"homeassistant=={core}",
-                    plugin,
-                    "habluetooth==7.1.2",
-                    "serialx==1.11.0",
-                ):
-                    self.assertIn(item, resolve.args[0])
-                self.assertEqual("pycares<5" in resolve.args[0], core == "2025.6.0")
-                self.assertEqual(check.args[0][-1], "check")
-                self.assertTrue(
-                    all(call.kwargs["check"] for call in run.call_args_list)
-                )
+            core = "2030.1.0"
+            ha_tests.install(core)
+            bootstrap, resolve, check = run.call_args_list
+            self.assertEqual(
+                bootstrap.args[0][-2:], ["--no-deps", f"homeassistant=={core}"]
+            )
+            for item in (
+                f"homeassistant=={core}",
+                f"pytest-homeassistant=={core}",
+                "habluetooth==7.1.2",
+                "serialx==1.11.0",
+            ):
+                self.assertIn(item, resolve.args[0])
+            self.assertEqual(check.args[0][-1], "check")
+            self.assertTrue(
+                all(call.kwargs["check"] for call in run.call_args_list)
+            )

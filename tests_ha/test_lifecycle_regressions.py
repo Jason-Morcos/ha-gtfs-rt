@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 from google.transit import gtfs_realtime_pb2 as pb
-from tests_ha.compat import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
@@ -148,6 +148,7 @@ async def test_reconfigure_optional_fields_are_cleared_before_real_reload(
         **feed_data("ui-owned"),
         "vehicle_position_url": "https://example.org/old-vehicles",
         "static_schedule_url": "https://example.org/static",
+        "service_alert_url": "https://example.org/alerts",
         "stop_arrivals_url_template": "https://example.org/arrivals/{stop_id}",
         "headers": {"x-api-key": "old-key"},
         "transit_api_key": "old-transit-key",
@@ -175,6 +176,7 @@ async def test_reconfigure_optional_fields_are_cleared_before_real_reload(
                 {
                     "vehicle_position_url": "",
                     "static_schedule_url": "",
+                    "service_alert_url": "",
                     "stop_arrivals_url_template": "",
                     "headers": {},
                     "transit_api_key": "",
@@ -189,6 +191,7 @@ async def test_reconfigure_optional_fields_are_cleared_before_real_reload(
     for optional in (
         "vehicle_position_url",
         "static_schedule_url",
+        "service_alert_url",
         "stop_arrivals_url_template",
         "headers",
         "transit_api_key",

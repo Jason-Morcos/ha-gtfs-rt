@@ -1,2 +1,2 @@
 # scripts/ha_tests.py adds the selected Core, test plugin and transport dependencies.
-gtfs-realtime-bindings==2.2.0
+gtfs-realtime-bindings==3.0.0

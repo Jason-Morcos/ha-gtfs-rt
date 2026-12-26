@@ -17,6 +17,7 @@ from .const import (
     CONF_FEED_ID,
     CONF_HEADERS,
     CONF_ROUTE,
+    CONF_SERVICE_ALERT_URL,
     CONF_STATIC_SCHEDULE_URL,
     CONF_STOP_ID,
     CONF_STOP_ARRIVALS_URL_TEMPLATE,
@@ -49,6 +50,7 @@ FEED_CONFIG_SCHEMA = {
     vol.Exclusive(CONF_APIKEY, "headers"): cv.string,
     vol.Exclusive(CONF_HEADERS, "headers"): {cv.string: cv.string},
     vol.Optional(CONF_VEHICLE_POSITION_URL): cv.string,
+    vol.Optional(CONF_SERVICE_ALERT_URL): cv.string,
     vol.Optional(CONF_STATIC_SCHEDULE_URL): cv.string,
     vol.Optional(CONF_STOP_ARRIVALS_URL_TEMPLATE): cv.string,
     vol.Optional(CONF_TRANSIT_API_KEY): cv.string,
@@ -69,7 +71,10 @@ def build_headers(config: dict) -> dict[str, str]:
 
 
 def derive_feed_id(config: dict) -> str:
-    """Return a stable feed identifier for config-entry and device grouping."""
+    """Return a stable feed identifier for config-entry and device grouping.
+
+    Do not add newer settings to this payload: it would change existing IDs.
+    """
     if namespace := config.get(CONF_ENTITY_NAMESPACE):
         return namespace
 
@@ -159,6 +164,8 @@ def normalize_feed_config(config: dict) -> dict:
         normalized[CONF_HEADERS] = headers
     if vehicle_position_url := config.get(CONF_VEHICLE_POSITION_URL):
         normalized[CONF_VEHICLE_POSITION_URL] = vehicle_position_url
+    if service_alert_url := config.get(CONF_SERVICE_ALERT_URL):
+        normalized[CONF_SERVICE_ALERT_URL] = service_alert_url
     if static_schedule_url := config.get(CONF_STATIC_SCHEDULE_URL):
         normalized[CONF_STATIC_SCHEDULE_URL] = static_schedule_url
     if stop_arrivals_url_template := config.get(CONF_STOP_ARRIVALS_URL_TEMPLATE):

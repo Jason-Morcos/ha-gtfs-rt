@@ -19,6 +19,7 @@ from .feed import FeedAuthError, FeedFetchError, InvalidFeedError, fetch_feed
 
 _OPTIONAL_URLS = (
     "vehicle_position_url",
+    "service_alert_url",
     "static_schedule_url",
     "stop_arrivals_url_template",
 )
@@ -140,7 +141,9 @@ def _departure_id_errors(hass, feed, departures, excluded=None, *, allow_legacy=
     return {}
 
 
-async def _validate_feed(hass, data):
+async def _validate_feed(hass, data, saved=None):
+    """Check a feed's settings; ``saved`` are those that it already has."""
+    saved = saved or {}
     errors = {}
     for key in ("trip_update_url", *_OPTIONAL_URLS):
         value = data.get(key)
@@ -169,17 +172,24 @@ async def _validate_feed(hass, data):
         errors[CONF_NAME] = "invalid_name"
     if errors:
         return errors
-    for key in ("trip_update_url", "vehicle_position_url"):
+    for key in ("trip_update_url", "vehicle_position_url", "service_alert_url"):
         if not data.get(key):
+            continue
+        # An outage of an optional feed must not block repairs to the others. Some
+        # hosts answer with a web page meanwhile.
+        unchanged = key != "trip_update_url" and data[key] == saved.get(key)
+        if unchanged and headers == saved.get("headers", {}):
             continue
         try:
             await hass.async_add_executor_job(fetch_feed, data[key], headers)
         except FeedAuthError:
             errors[key] = "invalid_auth"
         except InvalidFeedError:
-            errors[key] = "invalid_feed"
+            if not unchanged:
+                errors[key] = "invalid_feed"
         except FeedFetchError:
-            errors[key] = "cannot_connect"
+            if not unchanged:
+                errors[key] = "cannot_connect"
     return errors
 
 
@@ -269,7 +279,7 @@ class GTFSRtConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             for key in (*_OPTIONAL_URLS, "headers", "transit_api_key"):
                 if key in user_input and not user_input[key]:
                     candidate.pop(key, None)
-            errors = await _validate_feed(self.hass, candidate)
+            errors = await _validate_feed(self.hass, candidate, entry.data)
             if not errors and self._duplicate_url(candidate, entry.entry_id):
                 errors["base"] = "already_configured"
             if not errors:

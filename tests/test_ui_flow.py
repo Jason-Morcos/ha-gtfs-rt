@@ -294,6 +294,43 @@ def isolated_checks():
             self.assertNotIn("static_schedule_url", entry.data)
             self.assertEqual(self.manager.reloads, ["entry"])
 
+        async def test_reconfigure_during_an_optional_feed_outage(self):
+            alerts = "https://example.org/alerts"
+            down = {alerts: FeedFetchError("down")}
+
+            def fetch(url, _headers):
+                if url in down:
+                    raise down[url]
+
+            feed.fetch_feed.side_effect = fetch
+            entry = self.entry()
+            entry.data["service_alert_url"] = alerts
+            repair = {
+                "name": "New",
+                "trip_update_url": "https://example.org/new",
+                "service_alert_url": alerts,
+                "headers": entry.data["headers"],
+            }
+            result = await self.flow.async_step_reconfigure(repair)
+            self.assertEqual(result["reason"], "reconfigure_successful")
+            self.assertEqual(entry.data["service_alert_url"], alerts)
+            # New headers are still checked against it, but not through an outage.
+            repair["headers"] = {"x-api-key": "new"}
+            result = await self.flow.async_step_reconfigure(repair)
+            self.assertEqual(result["reason"], "reconfigure_successful")
+            down[alerts] = InvalidFeedError("maintenance page")
+            repair["headers"] = {"x-api-key": "newer"}
+            result = await self.flow.async_step_reconfigure(repair)
+            self.assertEqual(result["reason"], "reconfigure_successful")
+            down[alerts] = FeedAuthError("HTTP 401")
+            repair["headers"] = {"x-api-key": "wrong"}
+            result = await self.flow.async_step_reconfigure(repair)
+            self.assertEqual(result["errors"], {"service_alert_url": "invalid_auth"})
+            down["https://example.org/moved"] = FeedFetchError("down")
+            repair["service_alert_url"] = "https://example.org/moved"
+            result = await self.flow.async_step_reconfigure(repair)
+            self.assertEqual(result["errors"], {"service_alert_url": "cannot_connect"})
+
         async def test_yaml_guards(self):
             entry = self.entry("import")
             self.assertEqual(
