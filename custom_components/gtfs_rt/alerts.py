@@ -248,14 +248,12 @@ def matching_alerts(
         known = {report._direction_id for report in reports} - {None} or {
             trip_directions.lookup(report.trip_id) for report in reports
         } - {None}
-        if known:
-            return known
-        in_feed = {
+        # Every run of a trip goes the same way.
+        return known or {
             direction
             for report in reports
             for _, _, direction in feed_runs(report.trip_id)
-        }
-        return set() if None in in_feed else in_feed
+        } - {None}
 
     def serves_route(route: str, directions: set[int]) -> bool | None:
         """Return whether this stop has a route in one of these directions.

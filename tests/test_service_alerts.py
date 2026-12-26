@@ -573,7 +573,7 @@ class AlertMatchingTests(unittest.TestCase):
     def test_feed_supplies_the_direction_of_a_trip(self):
         run = {"trip_id": "t", "route_id": "R"}
         away, unknown = {**run, "direction_id": 1}, run
-        for trips, expected in (((away,), False), ((away, unknown), True), ((), True)):
+        for trips, expected in (((away,), False), ((away, unknown), False), ((unknown,), True), ((), True)):
             self.assert_match(
                 expected,
                 {"trip": {"trip_id": "t", "direction_id": 0}},
