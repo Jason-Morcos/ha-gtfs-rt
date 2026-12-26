@@ -5,7 +5,6 @@ import datetime as dt
 import io
 import logging
 import math
-import sys
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
@@ -430,9 +429,9 @@ class StaticScheduleValidator:
         # Routes may leave out their agency if there is only one.
         sole_agency = agencies[0].get("agency_id") if len(agencies) == 1 else None
 
-        trip_to_route_service: dict[str, tuple[str, str]] = {}
-        trip_directions: dict[str, int] = {}
-        other_trip_routes: dict[str, str] = {}
+        # National schedules have a million trips, so keep little about each one.
+        trip_to_route_service: dict[str, tuple[str, str, int | None]] = {}
+        other_trips_here: list[tuple[IdIndex, str]] = []
 
         route_ids = IdIndex()
         with archive.open("routes.txt") as route_file:
@@ -473,12 +472,9 @@ class StaticScheduleValidator:
             for row in csv.DictReader(io.TextIOWrapper(trip_file, "utf-8-sig")):
                 route_id = row["route_id"]
                 if "" not in self._monitored_routes and route_id not in self._monitored_routes:
-                    # National schedules have a million trips, on far fewer routes.
-                    other_trip_routes[row["trip_id"]] = sys.intern(route_id)
                     continue
-                trip_to_route_service[row["trip_id"]] = (route_id, row["service_id"])
-                if row.get("direction_id") in {"0", "1"}:
-                    trip_directions[row["trip_id"]] = int(row["direction_id"])
+                direction = {"0": 0, "1": 1}.get(row.get("direction_id"))
+                trip_to_route_service[row["trip_id"]] = (route_id, row["service_id"], direction)
 
         frequencies = defaultdict(list)
         for row in self._rows(archive, "frequencies.txt"):
@@ -499,14 +495,16 @@ class StaticScheduleValidator:
                 trip_id = row["trip_id"]
                 stop_id = row["stop_id"]
                 trip_details = trip_to_route_service.get(trip_id)
-                trip_route = trip_details[0] if trip_details else other_trip_routes.get(trip_id)
-                if stop_id in platforms and trip_route:
-                    self._station_trips[platforms[stop_id]][trip_id] = trip_route
+                station = platforms.get(stop_id)
                 if trip_details is None:
                     # Tells which cancellations at the stop are of other routes.
-                    if stop_id in self._monitored_stops and trip_route:
-                        self._stop_trips[stop_id][trip_id] = trip_route
+                    if station:
+                        other_trips_here.append((self._station_trips[station], trip_id))
+                    if stop_id in self._monitored_stops:
+                        other_trips_here.append((self._stop_trips[stop_id], trip_id))
                     continue
+                if station:
+                    self._station_trips[station][trip_id] = trip_details[0]
 
                 departure_value = row.get("departure_time") or row.get("arrival_time")
                 departure_seconds = None
@@ -520,11 +518,11 @@ class StaticScheduleValidator:
                 if stop_id not in self._monitored_stops:
                     continue
 
-                route_id, service_id = trip_details
+                route_id, service_id, direction = trip_details
                 self._route_stop_service_ids[(route_id, stop_id)].add(service_id)
                 if row.get("pickup_type") == "1":
                     continue
-                self._directions[(route_id, stop_id)].add(trip_directions.get(trip_id))
+                self._directions[(route_id, stop_id)].add(direction)
                 self._stop_trips[stop_id][trip_id] = route_id
                 if not departure_value:
                     self._untimed_service_ids[(route_id, stop_id)].add(service_id)
@@ -544,7 +542,7 @@ class StaticScheduleValidator:
             stop_offset = departure_seconds - first_seconds
             if stop_offset < 0:
                 raise ValueError("Frequency stop precedes its first stop")
-            route_id, service_id = trip_to_route_service[trip_id]
+            route_id, service_id, _ = trip_to_route_service[trip_id]
             self._frequency_windows_by_service[(route_id, stop_id, service_id)].extend(
                 FrequencyWindow(start + stop_offset, end + stop_offset, headway, exact)
                 for start, end, headway, exact in frequencies[trip_id]
@@ -554,18 +552,33 @@ class StaticScheduleValidator:
             departure_list.sort()
 
         # Trips whose IDs differ from one here at most by an agency prefix.
-        here = {trip_id for trips in self._stop_trips.values() for trip_id in trips}
-        similar = {normalize_prefixed_id(trip_id) for trip_id in here}
+        here = {normalize_prefixed_id(trip_id) for _, trip_id in other_trips_here}
+        for trips in (*self._stop_trips.values(), *self._station_trips.values()):
+            here.update(map(normalize_prefixed_id, trips))
+        others = IdIndex()
+        directions = {}
+        for trip_id, (route_id, _, direction) in trip_to_route_service.items():
+            if normalize_prefixed_id(trip_id) in here:
+                others[trip_id] = route_id
+                if direction is not None:
+                    directions[trip_id] = direction
+        if "" not in self._monitored_routes:
+            for row in self._rows(archive, "trips.txt"):
+                if normalize_prefixed_id(row["trip_id"]) in here:
+                    others[row["trip_id"]] = row["route_id"]
+        for trips, trip_id in other_trips_here:
+            if route_id := others.get(trip_id):
+                trips[trip_id] = route_id
+        # A stop has nothing to tell about trips that only come to other platforms.
+        similar = {
+            normalize_prefixed_id(trip_id)
+            for trips in self._stop_trips.values() for trip_id in trips
+        }
         others = IdIndex({
-            trip_id: route_id
-            for trip_routes in (
-                ((trip_id, route_id) for trip_id, (route_id, _) in trip_to_route_service.items()),
-                other_trip_routes.items(),
-            )
-            for trip_id, route_id in trip_routes
+            trip_id: route_id for trip_id, route_id in others.items()
             if normalize_prefixed_id(trip_id) in similar
         })
-        self._trip_directions = IdIndex(trip_directions, others)
+        self._trip_directions = IdIndex(directions, others)
         for trips in self._stop_trips.values():
             trips.others = others
         # Take the time for this now, in a thread, and not when alerts are shown.

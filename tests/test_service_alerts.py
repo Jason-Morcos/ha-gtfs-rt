@@ -622,16 +622,20 @@ class AlertMatchingTests(unittest.TestCase):
 
     def test_feed_gives_the_route_id_of_a_departure_with_a_public_route_name(self):
         updates = message()
-        for trip_id, route in (("t", "R"), ("x", "Q")):
+        for trip_id, route in (("t", "R"), ("x", "Q"), ("y", "7")):
             trip = updates.entity.add(id=trip_id).trip_update.trip
             trip.trip_id, trip.route_id = trip_id, route
         removed = ALERTS.build_removed_trips(updates)
         for trip_id in ("t", "1_t"):
             departures = [departure("7", trip_id)]
-            for route, expected in (("R", True), ("7", True), ("Q", False)):
+            for route, expected in (("R", True), ("7", False), ("Q", False)):
                 self.assert_match(
                     expected, {"route_id": route}, departures, removed_trips=removed
                 )
+            self.assert_match(
+                True, {"trip": {"trip_id": "t", "route_id": "R"}}, departures,
+                removed_trips=removed,
+            )
         # A schedule that has the trip outweighs this.
         self.assert_match(
             False, {"route_id": "R"}, [departure("7")], removed_trips=removed,

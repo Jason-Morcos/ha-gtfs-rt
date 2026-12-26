@@ -245,12 +245,17 @@ def matching_alerts(
 
     def routes_of(reports) -> set[str]:
         """Return a trip's routes, by the schedule's own IDs if it has the trip."""
-        # Departures may have a public name for a route that the feed gives the ID of.
-        return scheduled_routes(reports) or {
+        # A departure may have a public name for its route, which can be another's ID.
+        return scheduled_routes(reports) or routes_in_feed(reports) or {
             report.route_id for report in reports if report.route_id
-        }.union(*(
-            feed_trip_routes.get(feed_trip_id(report.trip_id), ()) for report in reports
-        ))
+        }
+
+    def routes_in_feed(reports) -> set[str]:
+        return {
+            route
+            for report in reports
+            for route in feed_trip_routes.get(feed_trip_id(report.trip_id), ())
+        }
 
     def directions_of(reports) -> set[int]:
         known = {report._direction_id for report in reports} - {None} or {
@@ -437,7 +442,9 @@ def matching_alerts(
         """Return whether the trip is known to be on a route the alert does not name."""
         if not selector.route_id:
             return False
-        in_feed = {report.route_id for report in reports} & feed_routes
+        in_feed = routes_in_feed(reports) or (
+            {report.route_id for report in reports} & feed_routes
+        )
         if selector.route_id in feed_routes and in_feed and selector.route_id not in in_feed:
             return True
         scheduled = scheduled_routes(reports)
