@@ -17,7 +17,7 @@ local transit systems that provide gtfs feeds.
 
 ## Configuration
 
-Requires Home Assistant 2025.6 or newer. After installation, add **GTFS-Realtime**
+Requires Home Assistant 2026.11 or newer. After installation, add **GTFS-Realtime**
 under **Settings → Devices & services → Add integration**. Enter the feed URL and
 headers, then add one or more named departures. Leave `route` blank to watch all
 routes at a stop. UI feeds support **Reconfigure** for URL/key rotation and
@@ -110,9 +110,10 @@ gtfs_rt:
 Configuration variables:
 
 - **name** (*Optional*): Friendly title for the GTFS feed. Used for the config-entry title and as a prefix for route devices.
-- **entity_namespace** (*Optional*): Stable namespace used as the feed identifier during YAML import. Reusing the same value lets existing entities keep their entity IDs after migration. Without it, the feed identifier is derived from the feed settings; when an API key or optional URL changes, the existing YAML entry for the same `trip_update_url` keeps its identifier as long as the match is unambiguous.
+- **entity_namespace** (*Optional*): Stable namespace used as the feed identifier during YAML import. Reusing the same value lets existing entities keep their entity IDs after migration. Without it, the feed identifier is derived from the feed settings; when an API key or optional URL changes, the existing YAML entry for the same `trip_update_url` keeps its identifier as long as the match is unambiguous. Set a different namespace for each entry if several share a `trip_update_url`.
 - **trip_update_url** (*Required*): Provides bus route etas. See the **Finding Feeds** section at the bottom of the page for more details on how to find these
 - **vehicle_position_url** (*Optional*): Provides live bus position tracking on the home assistant map
+- **service_alert_url** (*Optional*): The GTFS-realtime Alerts feed. Adds a `Service alerts` attribute to each sensor; see [Service alerts](#service-alerts).
 - **stop_arrivals_url_template** (*Optional*): A stop-level arrivals endpoint template with exactly one kind of placeholder, `{stop_id}`; the stop ID is URL-encoded when substituted. When configured, it becomes the primary realtime source and is useful for agencies whose GTFS-RT TripUpdates omit the watched stops.
 - **static_schedule_url** (*Optional*): A static GTFS ZIP feed used to validate whether a stop is valid and whether service should currently exist. When configured, the entity stays `unknown` during normal no-service windows, and also stays `unknown` when a valid route/stop pair is missing from a truncated realtime stop list. It becomes `unavailable` when the route/stop is invalid or when the realtime feed itself cannot be fetched.
 - **transit_api_key** (*Optional*): Transit app API key. When configured with per-departure `transit_global_stop_id` values, Transit app stop departures are used as the preferred realtime source and GTFS/stop-arrivals remain available as fallback data.
@@ -120,7 +121,7 @@ Configuration variables:
 - **departures** (*Required*): A list of routes and departure locations to watch
 - **unique_id** (*Optional*): A stable entity ID for the entity registry. It must be unique across every GTFS feed and legacy GTFS sensor in the installation.
 - **route** (*Optional*): The GTFS route ID. Omit it to include all routes at the stop; the same behavior applies to GTFS-RT, OneBusAway, Transit, and static schedule validation.
-- **stopid** (*Required*): The stopid for the location you want etas for
+- **stopid** (*Required*): The GTFS `stop_id` for the location you want etas for. If only the stop arrivals endpoint needs a prefix, such as `1_`, put it in `stop_arrivals_url_template`
 - **transit_global_stop_id** (*Optional*): Transit app global stop id for this departure, such as `AGENCY:12345`.
 - **transit_route** (*Optional*): Transit app route label/id for this departure. Defaults to `route` when omitted.
 
@@ -149,6 +150,47 @@ Each sensor also exposes `Upcoming departures`, a list of up to ten upcoming tri
 - `trip_start_date` / `trip_start_time` when GTFS-RT identifies a frequency-service instance
 - `latitude` / `longitude` when live vehicle position data is available
 
+### Service alerts
+
+With `service_alert_url` set, each sensor gets a `Service alerts` attribute: a
+list of the alerts active now for its stop, route or upcoming trips, or for the
+whole agency. It is empty when there are none and `null` while the alerts feed
+cannot be loaded. The alerts feed is loaded in the background, so a slow or failed
+one never affects departures or availability, and new alerts show on the sensor's
+next update. Alerts are not recorded in history. Home Assistant hides all attributes of an
+unavailable sensor, so alerts are not shown while the sensor's departures cannot
+be loaded. The configured `headers` are sent to this feed too.
+
+Each alert has a `header`, `description`, `url`, `cause`, `effect` (for example
+`DETOUR` or `SIGNIFICANT_DELAYS`) and `until`. Any of them can be `null`. Texts
+use Home Assistant's language when the agency provides it. For example, in a
+Markdown card:
+
+```yaml
+type: markdown
+content: >
+  {% for alert in state_attr('sensor.example_bus', 'Service alerts') or [] %}
+  - {{ alert.header }}
+  {% endfor %}
+```
+
+An alert about one trip is shown while that trip is among the upcoming departures.
+An alert about a cancelled trip, or a trip that skips your stop, is shown while
+the trip updates feed reports that trip as cancelled or skipping it. If a
+cancellation does not list its stops, any trip on your route matches, unless
+`static_schedule_url` shows which trips serve your stop. Stops have to be
+identified by `stop_id`, as for departures.
+
+An alert for your route at other stops only is not shown. Set
+`static_schedule_url` as well to match alerts published for a whole station, to
+hide alerts for a direction your stop does not serve, and to show route alerts on
+a sensor without a `route` while that route has no departures. Alerts for a
+whole type of service, such as all buses, appear only when the static schedule
+shows that your route is of that type. One that also names a stop is hidden only
+when the schedule shows that your routes are of another type. In a feed that covers
+several agencies, an alert for one whole agency also needs the static schedule to
+be kept off the other agencies' routes.
+
 When the feed is configured under the top-level `gtfs_rt:` key, the integration imports it into a Home Assistant config entry. That allows each route to appear as its own service device, so a line like `372` can group all of your chosen stops under a single device.
 
 Both binary protobuf and GTFS-realtime JSON (camelCase or snake_case) are accepted.
@@ -169,7 +211,7 @@ optional provider fails.
 
 When every departure for a route is removed from that feed configuration, the now-empty route device can be deleted from Home Assistant's device registry. Active route devices remain protected from removal.
 
-If both `trip_update_url` and `stop_arrivals_url_template` are configured, the stop-level arrivals endpoint is used as the primary realtime source and the trip-update feed remains available as a compatibility fallback in the configuration.
+If both `trip_update_url` and `stop_arrivals_url_template` are configured, the stop-level arrivals endpoint is used as the primary realtime source and the trip-update feed remains available as a compatibility fallback in the configuration. With `service_alert_url`, the trip-update feed is also read once per refresh while an active alert names a route or trip, to match that alert correctly.
 
 If `transit_api_key` and `transit_global_stop_id` are configured, Transit app stop departures are preferred for those mapped departures. If Transit app refresh fails or is rate limited, the integration keeps using cached Transit data when available and otherwise falls back to the stop-arrivals / GTFS-RT sources.
 
@@ -215,7 +257,7 @@ The integration and its regression tests must work for arbitrary agencies and Ho
 Run the standalone tests with the pinned GTFS bindings installed (the suite stubs Home Assistant's entity APIs):
 
 ```sh
-python -m pip install gtfs-realtime-bindings==2.2.0 requests voluptuous
+python -m pip install gtfs-realtime-bindings==3.0.0 requests voluptuous
 python -m unittest discover -s tests
 ```
 
@@ -243,3 +285,4 @@ requires discovery, standalone tests and all selected versions to pass.
 
 The [upstream v1.0.0 review](docs/upstream-v1-review.md) records the adopted changes
 and the fork contracts retained from the comparison.
+The [upstream v1.1.0 review](docs/upstream-v1.1-review.md) covers the release after it.

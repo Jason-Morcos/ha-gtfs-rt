@@ -5,11 +5,12 @@ from unittest.mock import Mock, patch
 
 import pytest
 from google.transit import gtfs_realtime_pb2 as pb
-from tests_ha.compat import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity_component import async_update_entity
 
 from custom_components.gtfs_rt.config import normalize_feed_config
 from custom_components.gtfs_rt.diagnostics import async_get_config_entry_diagnostics
@@ -343,3 +344,40 @@ async def test_native_ui_rejects_headerless_feed_before_creating_entry(hass):
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"trip_update_url": "invalid_feed"}
     assert not hass.config_entries.async_entries("gtfs_rt")
+
+
+async def test_service_alerts_attribute_and_diagnostics(hass):
+    alerts = pb.FeedMessage()
+    alerts.header.gtfs_realtime_version = "2.0"
+    alert = alerts.entity.add(id="a").alert
+    alert.informed_entity.add(stop_id="S")
+    alert.header_text.translation.add(text="Stop closed", language="en")
+    alert_url = "https://example.org/alerts?key=private"
+    config = {
+        "name": "Example",
+        "trip_update_url": URL,
+        "departures": [{"name": "Stop", "stopid": "S", "unique_id": "stop"}],
+    }
+    data = normalize_feed_config({**config, "service_alert_url": alert_url})
+    # Adding the feed to an existing setup must not change its identity.
+    assert data["feed_id"] == normalize_feed_config(config)["feed_id"]
+    entry = MockConfigEntry(domain="gtfs_rt", title="Example", data=data)
+    entry.add_to_hass(hass)
+
+    def get(url, **_kwargs):
+        message = alerts if url == alert_url else feed()
+        return Mock(content=message.SerializeToString())
+
+    with patch("custom_components.gtfs_rt.feed.requests.get", side_effect=get):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        # Alerts load in the background, so they show on the next update.
+        entity_id = er.async_get(hass).async_get_entity_id("sensor", "gtfs_rt", "stop")
+        await async_update_entity(hass, entity_id)
+        await hass.async_block_till_done()
+    attributes = hass.states.get(entity_id).attributes
+    assert [a["header"] for a in attributes["Service alerts"]] == ["Stop closed"]
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert diagnostics["runtime"]["alerts_in_feed"] == 1
+    assert diagnostics["runtime"]["alert_feed_error"] is None
+    assert "private" not in str(diagnostics)

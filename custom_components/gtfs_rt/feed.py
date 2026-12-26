@@ -11,7 +11,7 @@ from google.transit import gtfs_realtime_pb2
 
 from .const import REQUEST_TIMEOUT
 from .net import get_with_safe_redirects
-from .realtime import valid_position
+from .realtime import effective_trip, valid_position
 
 ACCEPT = "application/x-protobuf, application/octet-stream;q=0.9, */*;q=0.8"
 
@@ -103,6 +103,15 @@ class VehicleDetails:
     position: object | None
     occupancy: str | None
 
+    @property
+    def is_useful(self):
+        """Return whether this says anything about the vehicle itself."""
+        return bool(
+            self.vehicle_id
+            or self.position
+            or self.occupancy not in (None, "NO_DATA_AVAILABLE")
+        )
+
 
 class VehicleIndex(dict):
     """Retain the legacy trip map while distinguishing frequency instances."""
@@ -110,7 +119,6 @@ class VehicleIndex(dict):
     def __init__(self, feed):
         super().__init__()
         self._trip_instances = {}
-        self._by_trip = {}
         self._by_trip_id = {}
         for entity in feed.entity:
             if entity.is_deleted or not entity.HasField("vehicle"):
@@ -140,15 +148,12 @@ class VehicleIndex(dict):
             if not row.trip.trip_id:
                 continue
             key = trip_key(row.trip)
-            previous = self._by_trip.get(key, value)
-            self._by_trip[key] = value if previous == value else None
-            previous = self._by_trip_id.get(row.trip.trip_id, (key, value))
-            self._by_trip_id[row.trip.trip_id] = (
-                (key, value) if previous == (key, value) else None
-            )
-        for trip_id, candidate in self._by_trip_id.items():
-            if candidate and candidate[1].vehicle_id:
-                self[trip_id] = candidate[1].vehicle_id
+            self._by_trip_id.setdefault(row.trip.trip_id, set()).add((key, value))
+        for trip_id, reports in self._by_trip_id.items():
+            if len(reports) == 1:
+                (_, value), = reports
+                if value.vehicle_id:
+                    self[trip_id] = value.vehicle_id
 
     def set_trip_instances(self, trips):
         """Bind the current TripUpdates before lending vehicle enrichment."""
@@ -157,39 +162,100 @@ class VehicleIndex(dict):
             if trip.trip_id:
                 self._trip_instances.setdefault(trip.trip_id, set()).add(trip_key(trip))
 
-    def for_trip(self, trip):
-        if not trip.trip_id:
-            return None
+    def _reports(self, trip):
+        """Return the best evidence about a trip, as (key, vehicle) reports.
+
+        Reports of another run never count. Those that leave something out that
+        is known about the run count only when no report has all of it.
+        """
         key = trip_key(trip)
-        if key in self._by_trip:
-            value = self._by_trip[key]
-            if value is None:
-                return None
-            observed_key = key
-        else:
-            candidate = self._by_trip_id.get(trip.trip_id)
-            if candidate is None:
-                return None
-            observed_key, value = candidate
-        # A known conflicting service instance cannot lend position or route.
-        if any(
-            expected and observed and expected != observed
-            for expected, observed in zip(key[1:], observed_key[1:])
-        ):
-            return None
+        fitting = {
+            report for report in self._by_trip_id.get(trip.trip_id, ())
+            if not _conflicts(key, report[0])
+        }
+        return {report for report in fitting if _agrees(key, report[0])} or fitting
+
+    def for_trip(self, trip, vehicle_id=None):
+        """Return the vehicle on a trip, preferring the one the trip names."""
+        key = trip_key(trip)
+        reports = self._reports(trip)
+        # The named vehicle wins only if it reports this trip: it may still be
+        # finishing another one, or several vehicles may share this trip ID.
+        named = {
+            report for report in reports
+            if vehicle_id and report[1].vehicle_id == vehicle_id
+        }
+        exact = {report for report in reports if report[0] == key}
+        for candidates in (named, exact, reports):
+            if len(candidates) == 1:
+                (observed_key, value), = candidates
+                if not self._is_ambiguous(trip.trip_id, observed_key):
+                    return value
+        return None
+
+    def route_for(self, trip_update):
+        """Return the route of a trip; a duplicate is on that of its original."""
+        for trip in (effective_trip(trip_update), trip_update.trip):
+            vehicle = self.for_trip(trip, trip_update.vehicle.id)
+            if vehicle and vehicle.route_id:
+                return vehicle.route_id
+            # The vehicle on the trip may leave the route out, but not another one
+            # that reports the same run, such as the one it takes over from.
+            routes = {
+                value.route_id
+                for key, value in self._by_trip_id.get(trip.trip_id, ())
+                if value.route_id
+                and not _conflicts(trip_key(trip), key)
+                and not self._is_ambiguous(trip.trip_id, key)
+            }
+            if len(routes) == 1:
+                return routes.pop()
+        return ""
+
+    def is_unresolved(self, trip, vehicle_id):
+        """Return whether only vehicles other than this one report the trip.
+
+        Then the vehicle is known to be elsewhere, unlike when this vehicle
+        reports the trip or no report is certain to be about this run.
+        """
+        reports = self._reports(trip)
+        return all(value.vehicle_id != vehicle_id for _, value in reports) and any(
+            value.is_useful and not self._is_ambiguous(trip.trip_id, key)
+            for key, value in reports
+        )
+
+    def _is_ambiguous(self, trip_id, observed_key):
+        """Return whether a report could belong to several known runs of a trip.
+
+        One incomplete VehiclePosition is not evidence that several known
+        frequency/service-day instances share its route, position or occupancy.
+        """
+        known = self._trip_instances.get(trip_id, set()) | {
+            key for key, _ in self._by_trip_id.get(trip_id, ())
+        }
         compatible = [
-            instance for instance in self._trip_instances.get(trip.trip_id, ())
-            if not any(
-                expected and observed and expected != observed
-                for expected, observed in zip(instance[1:], observed_key[1:])
-            )
+            instance for instance in known if not _conflicts(instance, observed_key)
         ]
-        # One incomplete VehiclePosition is not evidence that several known
-        # frequency/service-day instances share its route, position or occupancy.
-        if any(len({instance[index] for instance in compatible if instance[index]}) > 1
-               for index in (1, 2)):
-            return None
-        return value
+        return any(
+            len({instance[index] for instance in compatible if instance[index]}) > 1
+            for index in (1, 2)
+        )
+
+
+def _agrees(expected_key, observed_key):
+    """Return whether a report has everything that is known about the trip's run."""
+    return all(
+        not expected or expected == observed
+        for expected, observed in zip(expected_key, observed_key)
+    )
+
+
+def _conflicts(expected_key, observed_key):
+    """Return whether two keys name known, different runs of a trip."""
+    return any(
+        expected and observed and expected != observed
+        for expected, observed in zip(expected_key[1:], observed_key[1:])
+    )
 
 
 def trip_key(trip):

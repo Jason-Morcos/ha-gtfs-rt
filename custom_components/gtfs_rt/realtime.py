@@ -34,6 +34,9 @@ class StopDetails:
     # Keep original reports when a preferred provider omits service-instance
     # metadata. Later cache/stop-wide merges must retain the same evidence.
     _reports: tuple[StopDetails, ...] = field(default=(), compare=False, repr=False)
+    _direction_id: int | None = field(default=None, compare=False, repr=False)
+    # The service date of a provider that does not name the run as GTFS-RT does.
+    _service_date: str | None = field(default=None, compare=False, repr=False)
 
 
 DUPLICATE_DEPARTURE_WINDOW = dt.timedelta(minutes=2)
@@ -281,6 +284,87 @@ def has_numeric_prefix(value: str | None) -> bool:
     return bool(separator and prefix.isdigit())
 
 
+def same_id(left: str | None, right: str | None) -> bool:
+    """Compare IDs across providers, one of which may add an agency prefix."""
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    if has_numeric_prefix(left) and has_numeric_prefix(right):
+        return False
+    return normalize_prefixed_id(left) == normalize_prefixed_id(right)
+
+
+def effective_trip(trip_update):
+    """Return the trip an update is about; a duplicate has its own ID and run."""
+    trip, copy = trip_update.trip, trip_update.trip_properties
+    if trip.schedule_relationship != trip.DUPLICATED or not copy.trip_id:
+        return trip
+    duplicate = type(trip)()
+    duplicate.CopyFrom(trip)
+    for name in ("trip_id", "start_date", "start_time"):
+        if value := getattr(copy, name):
+            setattr(duplicate, name, value)
+    return duplicate
+
+
+class IdIndex(dict):
+    """Values by ID, also found by an ID that another provider has prefixed.
+
+    ``others`` has further IDs that the source of the index knows, with a value if
+    it helps. Two IDs that it knows are never taken for each other, however similar.
+    """
+
+    _aliases = None
+
+    def __init__(self, values=(), others=()):
+        super().__init__(values)
+        self.others = others if isinstance(others, dict) else dict.fromkeys(others)
+
+    def lookup(self, key: str | None):
+        """Return the value, or None when the ID is unknown or ambiguous."""
+        if not key:
+            return None
+        if key in self:
+            return self[key]
+        found = self.similar(key)
+        return self.get(found[0]) if len(found) == 1 else None
+
+    def similar(self, key: str) -> list[str]:
+        """Return the known IDs that an unknown one could stand for."""
+        if self.knows(key):
+            return []
+        # Indexes may share their other IDs, which can be many.
+        if not isinstance(self.others, IdIndex):
+            self.others = IdIndex(self.others)
+        alias = normalize_prefixed_id(key)
+        own, others = (index._by_alias().get(alias, ()) for index in (self, self.others))
+        return [known for known in {*own, *others} if same_id(known, key)]
+
+    def prepare(self) -> None:
+        """Get ready for lookups, once the index has been filled."""
+        self._by_alias()
+
+    def _by_alias(self) -> dict[str, list[str]]:
+        # Built on the first miss, once the index has been filled.
+        if self._aliases is None:
+            aliases = {}
+            for known in self:
+                aliases.setdefault(normalize_prefixed_id(known), []).append(known)
+            self._aliases = aliases
+        return self._aliases
+
+    def same(self, left: str | None, right: str | None) -> bool:
+        """Compare IDs across providers, unless both are known as they are."""
+        return same_id(left, right) and (
+            left == right or not (self.knows(left) and self.knows(right))
+        )
+
+    def knows(self, key: str) -> bool:
+        """Return whether the source of the index has this very ID."""
+        return key in self or key in self.others
+
+
 def route_id_matches(configured_route: str, observed_route: str | None) -> bool:
     """Match a configured route id against a provider route id."""
     if not configured_route:
@@ -371,6 +455,15 @@ def build_onebusaway_stop_details(item: dict) -> StopDetails | None:
         else None
     )
     is_realtime = bool(predicted_ms)
+    service_date = None
+    try:
+        if service_ms := int(item.get("serviceDate") or 0):
+            # Midnight at the agency, whose time zone is not given. Thirteen hours
+            # later it is the same date in UTC, from Hawaii to New Zealand.
+            midday = dt.datetime.fromtimestamp(service_ms / 1000 + 13 * 3600, dt.timezone.utc)
+            service_date = midday.strftime("%Y%m%d")
+    except (TypeError, ValueError, OverflowError, OSError):
+        pass  # It only helps to match alerts.
 
     return StopDetails(
         arrival_time=dt.datetime.fromtimestamp(chosen_ms / 1000, dt.timezone.utc),
@@ -391,6 +484,7 @@ def build_onebusaway_stop_details(item: dict) -> StopDetails | None:
         _stop_sequence=("onebusaway", item["stopSequence"])
         if type(item.get("stopSequence")) is int and item["stopSequence"] >= 0
         else None,
+        _service_date=service_date,
     )
 
 
