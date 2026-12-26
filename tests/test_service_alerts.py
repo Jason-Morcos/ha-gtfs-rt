@@ -172,6 +172,41 @@ class AlertMatchingTests(unittest.TestCase):
             run = {"trip": {"route_id": route, "start_time": "08:00:00"}}
             self.assert_match(expected, run, **context)
 
+    def test_schedule_does_not_hide_a_cancelled_run_without_a_trip_id(self):
+        run = {"route_id": "R", "start_date": "20260403", "start_time": "08:00:00"}
+        feed = message()
+        trip = feed.entity.add(id="x").trip_update.trip
+        trip.schedule_relationship = trip.CANCELED
+        for field, value in run.items():
+            setattr(trip, field, value)
+        context = {
+            "removed_trips": ALERTS.build_removed_trips(feed),
+            "stop_trips": {"z": "R"},
+            "route_directions": {"R": None},
+        }
+        self.assert_match(True, {"trip": run}, route="R", **context)
+        self.assert_match(True, {"trip": run}, **context)
+        self.assert_match(False, {"trip": run}, route="Q", **context)
+
+    def test_schedule_identifies_a_route_that_a_provider_renames(self):
+        context = {
+            "stop_trips": {"t": "rail"},
+            "route_directions": {"rail": None},
+            "route_types": {"rail": 2},
+            "route_agencies": {"rail": "B"},
+        }
+        renamed = [departure("provider:rail")]
+        for extra in ({}, {"trip": {"trip_id": "t"}}):
+            for selector, expected in (
+                ({"agency_id": "A"}, False),
+                ({"agency_id": "B"}, True),
+                ({"route_type": 3}, False),
+                ({"route_type": 2}, True),
+            ):
+                self.assert_match(
+                    expected, {"stop_id": "S", **selector, **extra}, renamed, **context
+                )
+
     def test_prefixed_trip_on_another_route_does_not_match(self):
         alert = {"trip": {"trip_id": "t", "route_id": "R"}}
         self.assert_match(False, alert, [departure("2_Q", "2_t")])
@@ -531,9 +566,13 @@ class AlertSensorTests(unittest.TestCase):
             found = sensor.extra_state_attributes["Service alerts"]
             self.assertEqual([a["header"] for a in found], ["Trip cancelled"])
             self.assertEqual(data.info, {})
-            # The extra request is made only for alerts that name a trip.
-            self.update(data, self.alerts)
-            self.assertIsNone(data.removed_trips)
+            # The extra request is made only for active alerts that name a trip.
+            later = message()
+            tomorrow = int(NOW.timestamp()) + 86400
+            add_alert(later, period=(tomorrow, 0), trip={"trip_id": "t"})
+            for alerts in (self.alerts, later):
+                self.update(data, alerts)
+                self.assertIsNone(data.removed_trips)
             real = SENSOR.fetch_feed
             with (
                 patch.object(
@@ -550,6 +589,50 @@ class AlertSensorTests(unittest.TestCase):
         self.assertEqual(len(logs.output), 1)
         self.assertIsNone(data.last_trip_update_error)
         self.assertEqual(sensor.extra_state_attributes["Service alerts"], [])
+
+    def test_vehicle_supplies_the_route_of_a_trip_that_skips_the_stop(self):
+        update = self.trips.entity[0].trip_update
+        update.trip.route_id = ""
+        update.stop_time_update[0].schedule_relationship = (
+            pb.TripUpdate.StopTimeUpdate.SKIPPED
+        )
+        vehicles = message()
+        vehicle = vehicles.entity.add(id="v").vehicle
+        vehicle.trip.trip_id, vehicle.trip.route_id = "t", "R"
+        alerts = message()
+        add_alert(alerts, trip={"trip_id": "t"})
+        for route, expected in (("R", 1), ("Q", 0)):
+            sensor = self.sensor()
+            sensor._route = route
+            index = SENSOR.VehicleIndex(vehicles)
+            sensor.data._vehicle_position_url = "https://example.org/vehicles"
+            with patch.object(
+                sensor.data, "_get_vehicle_positions", return_value=({}, index, {})
+            ):
+                self.update(sensor.data, alerts)
+            found = sensor.extra_state_attributes["Service alerts"]
+            self.assertEqual(len(found), expected)
+
+    def test_trip_elsewhere_is_not_taken_for_a_similar_one_here(self):
+        archive = health_fixture.build_archive(
+            {
+                "routes.txt": "route_id,route_short_name\nR,1\n",
+                "stops.txt": "stop_id\nS\nT\n",
+                "trips.txt": "route_id,service_id,trip_id\nR,all,7\nR,all,2_7\n",
+                "stop_times.txt": (
+                    "trip_id,departure_time,stop_id,stop_sequence\n"
+                    "7,08:00:00,T,1\n2_7,08:00:00,S,1\n"
+                ),
+                "calendar_dates.txt": "service_id,date,exception_type\nall,20260403,1\n",
+            }
+        )
+        validator = health_fixture.StaticScheduleValidator(
+            "https://example.org/static", [("R", "S")]
+        )
+        validator._load_schedule_from_bytes(archive)
+        trips = validator.get_stop_trips("S")
+        self.assertEqual(trips.lookup("2_7"), "R")
+        self.assertIsNone(trips.lookup("7"))
 
     def test_attribute_is_absent_when_not_configured(self):
         sensor = self.sensor(url=None)

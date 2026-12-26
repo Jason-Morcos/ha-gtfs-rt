@@ -178,6 +178,21 @@ class UpstreamFeedTests(unittest.TestCase):
                 self.assertEqual(detail.position.latitude, 1)
                 self.assertEqual(detail.occupancy, "MANY_SEATS_AVAILABLE")
 
+    def test_duplicated_trip_uses_the_vehicle_on_the_copy(self):
+        row = self.add_trip("original")
+        row.vehicle.id = "second"
+        row.trip.schedule_relationship = pb.TripDescriptor.DUPLICATED
+        row.trip_properties.trip_id = "copy"
+        row.trip_properties.start_date = "20260403"
+        row.trip_properties.start_time = "08:10:00"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "first", "original", 1)
+        self.add_vehicle(vehicles, "second", "copy", 5)
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 5)
+        self.assertEqual(detail.trip_id, "copy")
+        self.assertEqual(detail.trip_start_time, "08:10:00")
+
     def test_named_vehicle_is_kept_when_no_other_vehicle_reports_the_trip(self):
         self.add_trip().vehicle.id = "named"
         vehicles = pb.FeedMessage()

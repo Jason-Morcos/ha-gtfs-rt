@@ -14,7 +14,7 @@ import requests
 
 from .const import REQUEST_TIMEOUT
 from .net import get_with_safe_redirects
-from .realtime import IdIndex
+from .realtime import IdIndex, normalize_prefixed_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -414,6 +414,7 @@ class StaticScheduleValidator:
 
         trip_to_route_service: dict[str, tuple[str, str]] = {}
         trip_directions: dict[str, int] = {}
+        trip_ids: list[str] = []
 
         with archive.open("routes.txt") as route_file:
             for row in csv.DictReader(io.TextIOWrapper(route_file, "utf-8-sig")):
@@ -441,6 +442,7 @@ class StaticScheduleValidator:
         with archive.open("trips.txt") as trip_file:
             for row in csv.DictReader(io.TextIOWrapper(trip_file, "utf-8-sig")):
                 route_id = row["route_id"]
+                trip_ids.append(row["trip_id"])
                 if "" not in self._monitored_routes and route_id not in self._monitored_routes:
                     continue
                 trip_to_route_service[row["trip_id"]] = (route_id, row["service_id"])
@@ -515,6 +517,16 @@ class StaticScheduleValidator:
 
         for departure_list in self._departures_by_service.values():
             departure_list.sort()
+
+        # Trips elsewhere whose IDs differ from one here only by an agency prefix.
+        here = {trip_id for trips in self._stop_trips.values() for trip_id in trips}
+        similar = {normalize_prefixed_id(trip_id) for trip_id in here}
+        others = frozenset(
+            trip_id for trip_id in trip_ids if normalize_prefixed_id(trip_id) in similar
+        )
+        self._trip_directions.others = others
+        for trips in self._stop_trips.values():
+            trips.others = others
 
         for row in self._rows(archive, "calendar.txt"):
             weekdays = {

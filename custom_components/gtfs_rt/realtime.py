@@ -293,10 +293,31 @@ def same_id(left: str | None, right: str | None) -> bool:
     return normalize_prefixed_id(left) == normalize_prefixed_id(right)
 
 
+def effective_trip(trip_update):
+    """Return the trip an update is about; a duplicate has its own ID and run."""
+    trip, copy = trip_update.trip, trip_update.trip_properties
+    if trip.schedule_relationship != trip.DUPLICATED or not copy.trip_id:
+        return trip
+    duplicate = type(trip)()
+    duplicate.CopyFrom(trip)
+    for name in ("trip_id", "start_date", "start_time"):
+        if value := getattr(copy, name):
+            setattr(duplicate, name, value)
+    return duplicate
+
+
 class IdIndex(dict):
-    """Values by ID, also found by an ID that another provider has prefixed."""
+    """Values by ID, also found by an ID that another provider has prefixed.
+
+    ``others`` are IDs known to belong to something that is not in the index, so
+    that they are not taken for a similar one that is.
+    """
 
     _aliases = None
+
+    def __init__(self, values=(), others=frozenset()):
+        super().__init__(values)
+        self.others = others
 
     def lookup(self, key: str | None):
         """Return the value, or None when the ID is unknown or ambiguous."""
@@ -304,6 +325,8 @@ class IdIndex(dict):
             return None
         if key in self:
             return self[key]
+        if key in self.others:
+            return None
         # Built on the first miss, once the index has been filled.
         if self._aliases is None:
             self._aliases = {}

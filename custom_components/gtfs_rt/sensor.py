@@ -53,6 +53,7 @@ from .realtime import (
     valid_position,
     combine_duplicate_departures,
     filter_onebusaway_arrivals,
+    effective_trip,
     filter_transit_app_departures,
 )
 
@@ -825,18 +826,22 @@ class PublicTransportData:
             _LOGGER.error("Unable to refresh realtime trip updates (%s)", err)
             return
 
-        if self.service_alert_url:
-            self.removed_trips = build_removed_trips(feed)
         departure_times = {}
         now = dt_util.now().timestamp()
         if isinstance(vehicles_trips, VehicleIndex):
             vehicles_trips.set_trip_instances(
-                entity.trip_update.trip for entity in feed.entity
+                effective_trip(entity.trip_update) for entity in feed.entity
                 if not entity.is_deleted and entity.HasField("trip_update")
                 and entity.trip_update.trip.schedule_relationship not in (
                     gtfs_realtime_pb2.TripDescriptor.CANCELED,
                     gtfs_realtime_pb2.TripDescriptor.DELETED,
                 )
+            )
+        if self.service_alert_url:
+            self.removed_trips = build_removed_trips(
+                feed,
+                vehicles_trips.for_trip
+                if isinstance(vehicles_trips, VehicleIndex) else None,
             )
 
         for entity in feed.entity:
@@ -848,7 +853,7 @@ class PublicTransportData:
             ) in {"CANCELED", "DELETED"}:
                 continue
 
-            trip = trip_update.trip
+            trip = effective_trip(trip_update)
             trip_vehicle = (
                 vehicles_trips.for_trip(trip, trip_update.vehicle.id)
                 if isinstance(vehicles_trips, VehicleIndex) else None
@@ -928,7 +933,10 @@ class PublicTransportData:
         # Healthy stop-level arrivals skip the trip updates feed, but only that
         # feed reports the cancelled trips that some alerts are about.
         if self.removed_trips is None and any(
-            selector.names_trip for alert in alerts for selector in alert.selectors
+            selector.names_trip
+            for alert in alerts
+            if alert.active_until(dt_util.now()) is not None
+            for selector in alert.selectors
         ):
             self._update_removed_trips()
 

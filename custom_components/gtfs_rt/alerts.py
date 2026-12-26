@@ -11,7 +11,13 @@ from dataclasses import dataclass, replace
 
 from google.transit import gtfs_realtime_pb2
 
-from .realtime import IdIndex, normalize_prefixed_id, route_id_matches, same_id
+from .realtime import (
+    IdIndex,
+    effective_trip,
+    normalize_prefixed_id,
+    route_id_matches,
+    same_id,
+)
 
 # Whether a removed trip would have served a sensor's route and stop.
 _HERE, _ELSEWHERE, _UNKNOWN, _UNSCHEDULED = range(4)
@@ -83,17 +89,18 @@ class RemovedTrip:
     _direction_id: int | None = None
 
 
-def build_removed_trips(feed) -> list[RemovedTrip]:
+def build_removed_trips(feed, vehicle_for_trip=None) -> list[RemovedTrip]:
     """Return the trips a TripUpdates feed takes away from riders.
 
     DELETED trips are left out: GTFS-realtime says not to tell riders about them.
-    As for departures, a stop has to be identified by its stop_id.
+    As for departures, a stop has to be identified by its stop_id, and the
+    vehicle from ``vehicle_for_trip`` supplies the route when a trip omits it.
     """
     removed = []
     for entity in feed.entity:
         if entity.is_deleted or not entity.HasField("trip_update"):
             continue
-        trip = entity.trip_update.trip
+        trip = effective_trip(entity.trip_update)
         stops = entity.trip_update.stop_time_update
         cancelled = trip.schedule_relationship == trip.CANCELED
         if trip.schedule_relationship == trip.DELETED:
@@ -105,10 +112,14 @@ def build_removed_trips(feed) -> list[RemovedTrip]:
             and (cancelled or stop.schedule_relationship == stop.SKIPPED)
         )
         if cancelled or stop_ids:
+            route_id = trip.route_id
+            if not route_id and vehicle_for_trip:
+                vehicle = vehicle_for_trip(trip, entity.trip_update.vehicle.id)
+                route_id = vehicle.route_id if vehicle else ""
             removed.append(
                 RemovedTrip(
                     trip.trip_id,
-                    trip.route_id,
+                    route_id,
                     trip.start_date,
                     trip.start_time,
                     stop_ids,
@@ -177,13 +188,17 @@ def matching_alerts(
     stop_ids = {stop_id, station_id} if station_id else {stop_id}
     # Each trip is the group of reports that providers made about it.
     trips = [(detail._reports or (detail,), _HERE) for detail in departures]
+
+    def routes_of(reports) -> set[str]:
+        """Return a trip's routes, by the schedule's own IDs if it has the trip."""
+        scheduled = {stop_trips.lookup(report.trip_id) for report in reports} - {None}
+        return scheduled or {report.route_id for report in reports if report.route_id}
+
     if route_id:
         routes = {route_id}
     else:
         # A suspended route has alerts but no departures, so also use the schedule.
-        routes = {
-            report.route_id for reports, _ in trips for report in reports if report.route_id
-        }
+        routes = {route for reports, _ in trips for route in routes_of(reports)}
         routes.update(route_directions)
     for removed in removed_trips:
         trip, place = _place_removed(removed, stop_id, route_id, routes, stop_trips)
@@ -191,9 +206,10 @@ def matching_alerts(
             trips.append(((trip,), place))
     if not route_id:
         routes.update(
-            reports[0].route_id
+            route
             for reports, place in trips
-            if place == _HERE and reports[0].route_id
+            if place == _HERE
+            for route in routes_of(reports)
         )
     trips_by_id = {}
     for trip in trips:
@@ -254,9 +270,9 @@ def matching_alerts(
                 return False
         for reports, place in found:
             # Departures of a configured route are on it, whatever a provider calls it.
-            trip_routes = {route_id} if route_id else {
-                report.route_id for report in reports if report.route_id
-            } or {selector.route_id}
+            trip_routes = (
+                {route_id} if route_id else routes_of(reports) or {selector.route_id}
+            )
             # A station may have platforms for routes that do not come here.
             at_station = selector.stop_id and (
                 trip_routes == {""}
@@ -371,8 +387,9 @@ def _place_removed(removed, stop_id, route_id, routes, stop_trips):
     trip = replace(removed, route_id=route)
     if listed:
         return trip, _HERE if route or not route_id else _UNKNOWN
-    # The schedule outweighs the trip's own list of stops, if either is known.
-    if stop_trips or removed.stop_ids:
+    # The schedule outweighs the trip's own list of stops, if either is known. It
+    # cannot tell about a run that does not name its trip.
+    if removed.stop_ids or (stop_trips and removed.trip_id):
         return trip, _HERE if scheduled_route else _UNSCHEDULED
     # Only the route is left to tell whether the trip would have come here.
     if any(same_id(known, route) for known in routes):

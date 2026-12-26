@@ -110,7 +110,7 @@ gtfs_rt:
 Configuration variables:
 
 - **name** (*Optional*): Friendly title for the GTFS feed. Used for the config-entry title and as a prefix for route devices.
-- **entity_namespace** (*Optional*): Stable namespace used as the feed identifier during YAML import. Reusing the same value lets existing entities keep their entity IDs after migration. Without it, the feed identifier is derived from the feed settings; when an API key or optional URL changes, the existing YAML entry for the same `trip_update_url` keeps its identifier as long as the match is unambiguous.
+- **entity_namespace** (*Optional*): Stable namespace used as the feed identifier during YAML import. Reusing the same value lets existing entities keep their entity IDs after migration. Without it, the feed identifier is derived from the feed settings; when an API key or optional URL changes, the existing YAML entry for the same `trip_update_url` keeps its identifier as long as the match is unambiguous. Set a different namespace for each entry if several share a `trip_update_url`.
 - **trip_update_url** (*Required*): Provides bus route etas. See the **Finding Feeds** section at the bottom of the page for more details on how to find these
 - **vehicle_position_url** (*Optional*): Provides live bus position tracking on the home assistant map
 - **service_alert_url** (*Optional*): The GTFS-realtime Alerts feed. Adds a `Service alerts` attribute to each sensor; see [Service alerts](#service-alerts).
