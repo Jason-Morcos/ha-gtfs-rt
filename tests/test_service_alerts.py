@@ -275,9 +275,11 @@ class AlertMatchingTests(unittest.TestCase):
         alert = {"trip": {"trip_id": "x"}}
         self.assert_match(True, alert, stop_trips={"x": "R"}, **context)
         self.assert_match(False, alert, stop_trips={"z": "R"}, **context)
-        self.assert_match(False, alert, **context)
-        self.assert_match(True, {**alert, "stop_id": "S"}, **context)
-        self.assert_match(True, alert, stop="other", **context)
+        with_route = {"trip": {"trip_id": "x", "route_id": "R"}}
+        for selector in (alert, with_route, {**alert, "route_id": "R"}):
+            self.assert_match(False, selector, **context)
+            self.assert_match(True, {**selector, "stop_id": "S"}, **context)
+            self.assert_match(True, selector, stop="other", **context)
 
     def test_alert_for_a_trip_that_skips_the_stop(self):
         alert = {"trip": {"trip_id": "x"}}
@@ -366,6 +368,27 @@ class AlertMatchingTests(unittest.TestCase):
             route="7",
             route_agencies={"7": "A"},
         )
+
+    def test_extended_modes_are_told_apart(self):
+        for wanted, known, whole_mode, at_stop in (
+            (702, 702, True, True),
+            (702, 704, False, False),
+            (700, 704, True, True),
+            (400, 405, True, True),
+            (3, 702, True, True),
+            (700, 3, True, True),
+            (405, 12, True, True),
+            (702, 2, False, False),
+            # The schedule does not say which kind of service the route is.
+            (702, 700, False, True),
+            (702, 3, False, True),
+            (401, 500, False, True),
+        ):
+            context = {"route": "R", "route_types": {"R": known}}
+            self.assert_match(whole_mode, {"route_type": wanted}, **context)
+            self.assert_match(
+                at_stop, {"route_type": wanted, "stop_id": "S"}, **context
+            )
 
     def test_active_periods_and_deleted_alerts(self):
         ts = int(NOW.timestamp())

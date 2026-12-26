@@ -208,17 +208,16 @@ def matching_alerts(
         ``directions`` are those of a particular trip, when known.
         """
         agency = route_agencies.lookup(route)
-        mode = _basic_mode(route_types.lookup(route))
         directions = directions or route_directions.lookup(route)
-        wanted_mode = _basic_mode(selector.route_type)
+        same_mode = _covers_mode(selector.route_type, route_types.lookup(route))
         # An alert for a whole mode has to be known to concern this route.
         if selector.route_type is not None and not selector.names_place:
-            if mode is None or mode != wanted_mode:
+            if not same_mode:
                 return False
         # Hide others only when the schedule proves that they are not for it.
         return not (
             (selector.agency_id and agency and agency != selector.agency_id)
-            or (None not in (wanted_mode, mode) and mode != wanted_mode)
+            or same_mode is False
             or (
                 selector.direction_id is not None
                 and directions is not None
@@ -372,10 +371,11 @@ def _place_removed(removed, stop_id, route_id, routes, stop_trips):
     trip = replace(removed, route_id=route)
     if listed:
         return trip, _HERE if route or not route_id else _UNKNOWN
-    if stop_trips:
+    # The schedule outweighs the trip's own list of stops, if either is known.
+    if stop_trips or removed.stop_ids:
         return trip, _HERE if scheduled_route else _UNSCHEDULED
     # Only the route is left to tell whether the trip would have come here.
-    if not removed.stop_ids and any(same_id(known, route) for known in routes):
+    if any(same_id(known, route) for known in routes):
         return trip, _HERE
     return trip, _UNKNOWN
 
@@ -410,6 +410,30 @@ def _is_trip(selector: AlertSelector, reports, check_route: bool) -> bool:
         # ID the run is all there is, so it has to be known and equal.
         if wanted and wanted not in known and (known or not selector.trip_id):
             return False
+    return True
+
+
+def _covers_mode(wanted: int | None, known: int | None) -> bool | None:
+    """Return whether a route type includes a route's own, or None if unclear."""
+    if wanted is None or known is None:
+        return None
+    if wanted == known:
+        return True
+    both_extended = min(wanted, known) >= 100
+    if both_extended and wanted // 100 == known // 100:
+        # 700 is any bus service; 702 and 704 are different kinds of it.
+        if wanted % 100 == 0:
+            return True
+        return None if known % 100 == 0 else False
+    wanted_mode, known_mode = _basic_mode(wanted), _basic_mode(known)
+    if None in (wanted_mode, known_mode):
+        return None
+    if wanted_mode != known_mode:
+        return False
+    # Families overlap (401 and 500 are both metro), and a basic type does not
+    # say which kind of service a route is.
+    if both_extended or (wanted >= 100 and wanted % 100 and wanted != 405):
+        return None
     return True
 
 
