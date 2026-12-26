@@ -449,10 +449,10 @@ def build_onebusaway_stop_details(item: dict) -> StopDetails | None:
     service_date = None
     try:
         if service_ms := int(item.get("serviceDate") or 0):
-            # Midnight at the agency, whose time zone is not given. Twelve hours
-            # later it is the same date in UTC.
-            noon = dt.datetime.fromtimestamp(service_ms / 1000 + 43200, dt.timezone.utc)
-            service_date = noon.strftime("%Y%m%d")
+            # Midnight at the agency, whose time zone is not given. Thirteen hours
+            # later it is the same date in UTC, from Hawaii to New Zealand.
+            midday = dt.datetime.fromtimestamp(service_ms / 1000 + 13 * 3600, dt.timezone.utc)
+            service_date = midday.strftime("%Y%m%d")
     except (TypeError, ValueError, OverflowError, OSError):
         pass  # It only helps to match alerts.
 

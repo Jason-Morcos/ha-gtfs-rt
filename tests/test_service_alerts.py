@@ -508,6 +508,20 @@ class AlertMatchingTests(unittest.TestCase):
                     removed_trips=runs,
                 )
 
+    def test_service_date_is_that_of_the_agencys_time_zone(self):
+        for offset in (-10, -7, 0, 9, 13):
+            zone = dt.timezone(dt.timedelta(hours=offset))
+            midnight = dt.datetime(2026, 4, 3, tzinfo=zone).timestamp()
+            arrival = REALTIME.build_onebusaway_stop_details(
+                {
+                    "tripId": "t",
+                    "serviceDate": int(midnight * 1000),
+                    "predictedDepartureTime": int(midnight * 1000) + 3600000,
+                }
+            )
+            with self.subTest(offset=offset):
+                self.assertEqual(arrival._service_date, "20260403")
+
     def test_feed_supplies_the_direction_of_a_trip(self):
         run = {"trip_id": "t", "route_id": "R"}
         away, unknown = {**run, "direction_id": 1}, run
