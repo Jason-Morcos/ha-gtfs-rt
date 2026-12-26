@@ -373,7 +373,7 @@ class PublicTransportSensor(SensorEntity):
                 route_id=self._route,
                 departures=next_buses,
                 now=now,
-                removed_trips=self.data.removed_trips,
+                removed_trips=self.data.removed_trips or (),
                 **self.data.get_alert_context(self._stop),
             )
         ]
@@ -416,7 +416,9 @@ class PublicTransportData:
         # None when there is no alerts feed, or it could not be loaded.
         self.alerts = None
         self.alert_feed_error = None
-        self.removed_trips = []
+        # None until the trip updates feed has been tried in this refresh.
+        self.removed_trips = None
+        self._removed_trips_failed = False
         self._schedule_status = {}
         self._last_stop_arrival_info = {}
         self._stop_arrivals_routes_by_stop = {}
@@ -449,6 +451,7 @@ class PublicTransportData:
         return {
             "station_id": self._schedule_validator.get_station(stop_id),
             "route_directions": self._schedule_validator.get_route_directions(stop_id),
+            "route_types": self._schedule_validator.get_route_types(),
             "stop_trips": self._schedule_validator.get_stop_trips(stop_id),
         }
 
@@ -483,7 +486,7 @@ class PublicTransportData:
     def update(self):
         self.last_trip_update_error = None
         self.info = {}
-        self.removed_trips = []
+        self.removed_trips = None
 
         if self._stop_arrivals_url_template:
             stop_arrivals_error = self._update_stop_arrival_statuses()
@@ -812,6 +815,7 @@ class PublicTransportData:
         try:
             feed = fetch_feed(self._trip_update_url, self._headers)
         except FeedFetchError as err:
+            self.removed_trips = []
             self.last_trip_update_error = f"Realtime trip updates unavailable ({err})"
             _LOGGER.error("Unable to refresh realtime trip updates (%s)", err)
             return
@@ -852,7 +856,9 @@ class PublicTransportData:
             position = vehicle_positions.get(vehicle_id)
             occupancy = vehicle_occupancy.get(vehicle_id)
             # The feeds can disagree about which vehicle runs a trip. Trust the
-            # one reported on it; the named one may still be on another trip.
+            # one reported on it. Without one, keep the vehicle the agency has
+            # assigned: if it is still finishing another trip or an earlier run,
+            # its own location is still where this departure's vehicle is.
             if trip_vehicle:
                 position, occupancy = trip_vehicle.position, trip_vehicle.occupancy
             for stop in trip_update.stop_time_update:
@@ -908,6 +914,27 @@ class PublicTransportData:
             _LOGGER.info("Service alerts feed is available again")
         self.alert_feed_error = None
         self.alerts = alerts
+        # Healthy stop-level arrivals skip the trip updates feed, but only that
+        # feed reports the cancelled trips that some alerts are about.
+        if self.removed_trips is None and any(
+            selector.names_trip for alert in alerts for selector in alert.selectors
+        ):
+            self._update_removed_trips()
+
+    def _update_removed_trips(self):
+        """Read cancellations for alerts only; departures are left alone."""
+        try:
+            feed = fetch_feed(self._trip_update_url, self._headers)
+        except FeedFetchError as err:
+            if not self._removed_trips_failed:
+                _LOGGER.warning(
+                    "Unable to match alerts with cancelled trips (%s)", err
+                )
+            self._removed_trips_failed = True
+            self.removed_trips = []
+            return
+        self._removed_trips_failed = False
+        self.removed_trips = build_removed_trips(feed)
 
     def _get_vehicle_positions(self):
         try:

@@ -21,6 +21,7 @@ class AlertSelector:
     route_id: str = ""
     stop_id: str = ""
     direction_id: int | None = None
+    route_type: int | None = None
     trip_id: str = ""
     trip_start_date: str = ""
     trip_start_time: str = ""
@@ -135,6 +136,7 @@ def matching_alerts(
     station_id: str | None = None,
     route_directions=None,
     stop_trips=None,
+    route_types=None,
     removed_trips=(),
 ) -> list[ServiceAlert]:
     """Return the active alerts for a stop, optionally limited to one route.
@@ -142,6 +144,7 @@ def matching_alerts(
     ``route_directions`` maps each route the static schedule has at this stop to
     its directions there, or to None when the schedule does not say, and
     ``stop_trips`` maps each trip it has at this stop to its route.
+    ``route_types`` maps its routes to their GTFS mode.
     """
     route_directions = route_directions or {}
     stop_ids = {stop_id, station_id} if station_id else {stop_id}
@@ -180,6 +183,12 @@ def matching_alerts(
             _is_trip(selector, reports) for reports in trips
         ):
             return False
+        if selector.route_type is not None:
+            modes = {_basic_mode((route_types or {}).get(route)) for route in routes}
+            wanted = _basic_mode(selector.route_type)
+            # Hide another mode's alert only when the schedule proves it.
+            if modes and not modes & {wanted, None} and wanted is not None:
+                return False
         if selector.direction_id is None:
             return True
         directions = [
@@ -233,18 +242,25 @@ def _selectors(entities):
             direction = entity.direction_id
         elif trip.HasField("direction_id"):
             direction = trip.direction_id
+        route_id = entity.route_id or trip.route_id
+        mode = entity.route_type if entity.HasField("route_type") else None
         selector = AlertSelector(
-            route_id=entity.route_id or trip.route_id,
+            route_id=route_id,
             stop_id=entity.stop_id,
             direction_id=direction,
+            # A route or trip already implies its mode.
+            route_type=None if route_id or trip.trip_id else mode,
             trip_id=trip.trip_id,
             trip_start_date=trip.start_date,
             trip_start_time=trip.start_time,
         )
         # One that only names a mode (all buses) could be about anything here;
         # one that only names an agency applies to every departure.
-        if selector != AlertSelector() or (
-            entity.agency_id and not entity.HasField("route_type")
+        if (
+            selector.route_id
+            or selector.stop_id
+            or selector.names_trip
+            or (entity.agency_id and mode is None and direction is None)
         ):
             yield selector
 
@@ -298,6 +314,15 @@ def _same_id(left: str | None, right: str | None) -> bool:
     if has_numeric_prefix(left) and has_numeric_prefix(right):
         return False
     return normalize_prefixed_id(left) == normalize_prefixed_id(right)
+
+
+def _basic_mode(route_type: int | None) -> int | None:
+    """Reduce an extended GTFS route type to its basic one, or None if unknown."""
+    if route_type is None or 0 <= route_type <= 12:
+        return route_type
+    return {1: 2, 2: 3, 4: 1, 7: 3, 8: 11, 9: 0, 10: 4, 12: 4, 14: 7}.get(
+        route_type // 100
+    )
 
 
 def _enum_name(alert, field: str, enum) -> str | None:

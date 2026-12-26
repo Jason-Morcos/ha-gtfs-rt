@@ -186,6 +186,14 @@ class UpstreamFeedTests(unittest.TestCase):
         self.assertEqual(detail.position.latitude, 5)
         self.assertEqual(detail.occupancy, "FULL")
 
+    def test_assigned_vehicle_finishing_an_earlier_run_keeps_its_own_location(self):
+        # Nothing else reports this run, and the agency says this bus will do it.
+        self.add_trip("f", start_time="08:10:00").vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "f", 5, start_time="08:00:00")
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 5)
+
     def test_named_vehicle_disambiguates_vehicles_sharing_a_trip(self):
         self.add_trip(route="").vehicle.id = "b"
         vehicles = pb.FeedMessage()

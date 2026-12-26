@@ -180,7 +180,9 @@ An alert for your route at other stops only is not shown. Set
 `static_schedule_url` as well to match alerts published for a whole station, to
 hide alerts for a direction your stop does not serve, and to show route alerts on
 a sensor without a `route` while that route has no departures. Alerts that name
-only a type of service, such as all buses, are ignored. In a feed that covers
+only a type of service, such as all buses, are ignored. One that names a stop and
+a type of service is hidden only when the static schedule shows that your routes
+are of another type. In a feed that covers
 several agencies, an alert for one whole agency appears on every sensor.
 
 When the feed is configured under the top-level `gtfs_rt:` key, the integration imports it into a Home Assistant config entry. That allows each route to appear as its own service device, so a line like `372` can group all of your chosen stops under a single device.

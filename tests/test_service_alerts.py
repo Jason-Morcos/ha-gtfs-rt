@@ -182,6 +182,23 @@ class AlertMatchingTests(unittest.TestCase):
         self.assert_match(False, {"agency_id": "1", "route_type": 3})
         self.assert_match(False, {"route_type": 3})
         self.assert_match(False, {})
+        self.assert_match(False, {"agency_id": "1", "direction_id": 0})
+
+    def test_mode_restricts_a_stop_alert_when_the_schedule_knows_it(self):
+        bus = {"stop_id": "S", "route_type": 3}
+        for types, expected in (
+            ({"R": 3}, True),
+            ({"R": 700}, True),
+            ({"R": 2}, False),
+            ({"R": 9999}, True),
+            ({}, True),
+        ):
+            self.assert_match(expected, bus, route="R", route_types=types)
+        types = {"route_types": {"R": 2, "Q": 3}}
+        self.assert_match(True, bus, [departure("R"), departure("Q")], **types)
+        self.assert_match(False, bus, [departure("R")], **types)
+        # The route is more specific than the mode next to it.
+        self.assert_match(True, {"route_id": "R", "route_type": 3}, route="R", **types)
 
     def test_active_periods_and_deleted_alerts(self):
         ts = int(NOW.timestamp())
@@ -303,6 +320,39 @@ class AlertSensorTests(unittest.TestCase):
         )
         self.assertFalse(sensor.data._has_departures(sensor.data.info))
 
+    def test_cancellations_are_read_when_stop_arrivals_are_the_source(self):
+        trip = self.trips.entity[0].trip_update.trip
+        trip.schedule_relationship = trip.CANCELED
+        sensor = self.sensor()
+        data = sensor.data
+        data._stop_arrivals_url_template = "https://example.org/{stop_id}"
+        about_trip = message()
+        add_alert(about_trip, "Trip cancelled", trip={"trip_id": "t"})
+        with patch.object(data, "_update_stop_arrival_statuses", return_value=None):
+            self.update(data, about_trip)
+            found = sensor.extra_state_attributes["Service alerts"]
+            self.assertEqual([a["header"] for a in found], ["Trip cancelled"])
+            self.assertEqual(data.info, {})
+            # The extra request is made only for alerts that name a trip.
+            self.update(data, self.alerts)
+            self.assertIsNone(data.removed_trips)
+            real = SENSOR.fetch_feed
+            with (
+                patch.object(
+                    SENSOR,
+                    "fetch_feed",
+                    side_effect=lambda url, headers: real(url, headers)
+                    if url == ALERT_URL
+                    else (_ for _ in ()).throw(SENSOR.FeedFetchError("down")),
+                ),
+                self.assertLogs(SENSOR._LOGGER, "WARNING") as logs,
+            ):
+                self.update(data, about_trip)
+                self.update(data, about_trip)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIsNone(data.last_trip_update_error)
+        self.assertEqual(sensor.extra_state_attributes["Service alerts"], [])
+
     def test_attribute_is_absent_when_not_configured(self):
         sensor = self.sensor(url=None)
         self.update(sensor.data, AssertionError("alerts must not be fetched"))
@@ -311,7 +361,7 @@ class AlertSensorTests(unittest.TestCase):
     def test_static_schedule_supplies_station_and_directions(self):
         archive = health_fixture.build_archive(
             {
-                "routes.txt": "route_id,route_short_name\nR,1\nQ,2\n",
+                "routes.txt": "route_id,route_short_name,route_type\nR,1,3\nQ,2,\n",
                 "stops.txt": "stop_id,parent_station\nS,station\nT,\n",
                 "trips.txt": (
                     "route_id,service_id,trip_id,direction_id\n"
@@ -332,6 +382,7 @@ class AlertSensorTests(unittest.TestCase):
         self.assertIsNone(validator.get_station("T"))
         self.assertEqual(validator.get_route_directions("S"), {"R": {1}, "Q": None})
         self.assertEqual(validator.get_route_directions("T"), {"R": {0}})
+        self.assertEqual(validator.get_route_types(), {"R": 3})
         self.assertEqual(validator.get_stop_trips("S"), {"r": "R", "q": "Q"})
         sensor = self.sensor()
         sensor.data._schedule_validator = validator
