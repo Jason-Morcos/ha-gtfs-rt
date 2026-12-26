@@ -815,6 +815,21 @@ class PublicTransportData:
         for index in range(0, len(items), size):
             yield items[index : index + size]
 
+    @staticmethod
+    def _bind_vehicles(feed, vehicles_trips):
+        """Return a lookup of the vehicle on a trip in this feed, if there is one."""
+        if not isinstance(vehicles_trips, VehicleIndex):
+            return None
+        vehicles_trips.set_trip_instances(
+            effective_trip(entity.trip_update) for entity in feed.entity
+            if not entity.is_deleted and entity.HasField("trip_update")
+            and entity.trip_update.trip.schedule_relationship not in (
+                entity.trip_update.trip.CANCELED,
+                entity.trip_update.trip.DELETED,
+            )
+        )
+        return vehicles_trips.for_trip
+
     def _update_route_statuses(self, vehicle_positions, vehicles_trips, vehicle_occupancy):
         from google.transit import gtfs_realtime_pb2
 
@@ -828,21 +843,9 @@ class PublicTransportData:
 
         departure_times = {}
         now = dt_util.now().timestamp()
-        if isinstance(vehicles_trips, VehicleIndex):
-            vehicles_trips.set_trip_instances(
-                effective_trip(entity.trip_update) for entity in feed.entity
-                if not entity.is_deleted and entity.HasField("trip_update")
-                and entity.trip_update.trip.schedule_relationship not in (
-                    gtfs_realtime_pb2.TripDescriptor.CANCELED,
-                    gtfs_realtime_pb2.TripDescriptor.DELETED,
-                )
-            )
+        vehicle_for_trip = self._bind_vehicles(feed, vehicles_trips)
         if self.service_alert_url:
-            self.removed_trips = build_removed_trips(
-                feed,
-                vehicles_trips.for_trip
-                if isinstance(vehicles_trips, VehicleIndex) else None,
-            )
+            self.removed_trips = build_removed_trips(feed, vehicle_for_trip)
 
         for entity in feed.entity:
             if entity.is_deleted or not entity.HasField("trip_update"):
@@ -855,8 +858,7 @@ class PublicTransportData:
 
             trip = effective_trip(trip_update)
             trip_vehicle = (
-                vehicles_trips.for_trip(trip, trip_update.vehicle.id)
-                if isinstance(vehicles_trips, VehicleIndex) else None
+                vehicle_for_trip(trip, trip_update.vehicle.id) if vehicle_for_trip else None
             )
             route_id = trip.route_id or (trip_vehicle.route_id if trip_vehicle else "")
             vehicle_id = trip_update.vehicle.id or (
@@ -954,6 +956,14 @@ class PublicTransportData:
             return
         self._removed_trips_failed = False
         self.removed_trips = build_removed_trips(feed)
+        # Only a vehicle can tell the route of a trip that leaves it out.
+        if self._vehicle_position_url and not all(
+            trip.route_id for trip in self.removed_trips
+        ):
+            _, vehicles_trips, _ = self._get_vehicle_positions()
+            self.removed_trips = build_removed_trips(
+                feed, self._bind_vehicles(feed, vehicles_trips)
+            )
 
     def _get_vehicle_positions(self):
         try:

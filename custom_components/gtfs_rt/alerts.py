@@ -253,7 +253,13 @@ def matching_alerts(
         )
         found = [
             trip for trip in candidates
-            if _is_trip(selector, trip[0], check_route=not route_id)
+            if _is_trip(
+                selector,
+                trip[0],
+                # Departures of a configured route are on it.
+                None if route_id else routes_of(trip[0])
+                | {report.route_id for report in trip[0] if report.route_id},
+            )
         ]
         if selector.trip_id:
             # Two agencies' trips can look the same without their prefixes.
@@ -261,7 +267,11 @@ def matching_alerts(
                 report.trip_id for reports, _ in found for report in reports
                 if same_id(selector.trip_id, report.trip_id)
             }
-            if selector.trip_id in ids:
+            # The schedule may also know the wanted trip as another one.
+            if selector.trip_id in ids or (
+                selector.trip_id in stop_trips.others
+                and selector.trip_id not in stop_trips
+            ):
                 found = [
                     trip for trip in found
                     if any(report.trip_id == selector.trip_id for report in trip[0])
@@ -397,8 +407,11 @@ def _place_removed(removed, stop_id, route_id, routes, stop_trips):
     return trip, _UNKNOWN
 
 
-def _is_trip(selector: AlertSelector, reports, check_route: bool) -> bool:
-    """Compare a selector with everything the providers reported about one trip."""
+def _is_trip(selector: AlertSelector, reports, routes: set[str] | None) -> bool:
+    """Compare a selector with everything the providers reported about one trip.
+
+    ``routes`` are the IDs that its route is known by, or None not to compare them.
+    """
     if selector.trip_id and not any(
         same_id(selector.trip_id, report.trip_id) for report in reports
     ):
@@ -406,14 +419,13 @@ def _is_trip(selector: AlertSelector, reports, check_route: bool) -> bool:
     # The same trip ID implies the route, which providers may name differently. One
     # that only matches without its prefix could be another agency's trip.
     if (
-        check_route
+        routes is not None
         and selector.route_id
         and not (
             selector.trip_id
             and any(selector.trip_id == report.trip_id for report in reports)
         )
     ):
-        routes = {report.route_id for report in reports if report.route_id}
         if (routes or not selector.trip_id) and not any(
             same_id(selector.route_id, route) for route in routes
         ):

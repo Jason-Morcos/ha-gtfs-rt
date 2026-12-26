@@ -206,6 +206,11 @@ class AlertMatchingTests(unittest.TestCase):
                 self.assert_match(
                     expected, {"stop_id": "S", **selector, **extra}, renamed, **context
                 )
+        # The alert may use the schedule's route and the provider its own.
+        prefixed = [departure("provider:rail", "1_t")]
+        for route, expected in (("rail", True), ("Q", False)):
+            alert = {"trip": {"trip_id": "t", "route_id": route}}
+            self.assert_match(expected, alert, prefixed, **context)
 
     def test_prefixed_trip_on_another_route_does_not_match(self):
         alert = {"trip": {"trip_id": "t", "route_id": "R"}}
@@ -601,13 +606,21 @@ class AlertSensorTests(unittest.TestCase):
         vehicle.trip.trip_id, vehicle.trip.route_id = "t", "R"
         alerts = message()
         add_alert(alerts, trip={"trip_id": "t"})
-        for route, expected in (("R", 1), ("Q", 0)):
+        for route, expected, arrivals in (
+            ("R", 1, None), ("Q", 0, None), ("R", 1, "https://example.org/{stop_id}")
+        ):
             sensor = self.sensor()
             sensor._route = route
             index = SENSOR.VehicleIndex(vehicles)
             sensor.data._vehicle_position_url = "https://example.org/vehicles"
-            with patch.object(
-                sensor.data, "_get_vehicle_positions", return_value=({}, index, {})
+            sensor.data._stop_arrivals_url_template = arrivals
+            with (
+                patch.object(
+                    sensor.data, "_get_vehicle_positions", return_value=({}, index, {})
+                ),
+                patch.object(
+                    sensor.data, "_update_stop_arrival_statuses", return_value=None
+                ),
             ):
                 self.update(sensor.data, alerts)
             found = sensor.extra_state_attributes["Service alerts"]
@@ -633,6 +646,19 @@ class AlertSensorTests(unittest.TestCase):
         trips = validator.get_stop_trips("S")
         self.assertEqual(trips.lookup("2_7"), "R")
         self.assertIsNone(trips.lookup("7"))
+        # Nor does an alert about one concern the other.
+        validator._last_refresh = NOW
+        for route in ("R", ""):
+            sensor = self.sensor()
+            sensor._route = route
+            sensor.data._schedule_validator = validator
+            for trip_id, expected in (("7", 0), ("2_7", 1)):
+                alerts = message()
+                add_alert(alerts, trip={"trip_id": trip_id})
+                sensor.data.alerts = ALERTS.build_alerts(alerts)
+                with self.subTest(route=route, trip_id=trip_id):
+                    found = sensor._get_service_alerts([departure("R", "2_7")])
+                    self.assertEqual(len(found), expected)
 
     def test_attribute_is_absent_when_not_configured(self):
         sensor = self.sensor(url=None)
