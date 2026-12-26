@@ -136,6 +136,13 @@ class AlertMatchingTests(unittest.TestCase):
         self.assert_match(False, run, [other, departure()])
         self.assert_match(True, run, [departure(trip_start_time="08:00:00")])
 
+    def test_provider_route_name_does_not_hide_a_matching_trip(self):
+        mapped = departure("provider:7", trip_start_date="20260403")
+        trip = {"route_id": "R", "trip_id": "t"}
+        self.assert_match(True, {"trip": trip}, [mapped], route="R")
+        run = {"route_id": "R", "start_date": "20260403"}
+        self.assert_match(True, {"trip": run}, [mapped], route="R")
+
     def test_merged_report_without_a_run_does_not_hide_a_conflict(self):
         known, unknown = departure(trip_start_time="08:10:00"), departure()
         merged = departure(_reports=(known, unknown))
@@ -183,7 +190,11 @@ class AlertMatchingTests(unittest.TestCase):
             self.assert_match(False, {**trip, "stop_id": "other"}, **context)
             self.assert_match(True, {**trip, "route_id": "R"}, route="R", **context)
             self.assert_match(False, {**trip, "route_id": "R"}, route="Q", **context)
-            # The schedule proves that this trip does not come here.
+            # The alert may know about a trip that the schedule does not have yet.
+            self.assert_match(
+                True, {**trip, "stop_id": "S"}, stop_trips={"z": "R"}, **context
+            )
+            # Its route alone is not enough against the schedule.
             self.assert_match(
                 False, {**trip, "route_id": "R"}, route="R", stop_trips={"z": "R"}, **context
             )
@@ -216,6 +227,17 @@ class AlertMatchingTests(unittest.TestCase):
         self.assert_match(False, {"route_type": 3})
         self.assert_match(False, {})
         self.assert_match(False, {"agency_id": "1", "direction_id": 0})
+
+    def test_agency_alert_stays_off_routes_known_to_be_another_agencys(self):
+        agencies = {"route_agencies": {"R": "1", "Q": "2"}}
+        for selector in ({"agency_id": "1"}, {"agency_id": "1", "stop_id": "S"}):
+            self.assert_match(True, selector, route="R", **agencies)
+            self.assert_match(False, selector, route="Q", **agencies)
+            self.assert_match(True, selector, route="unknown", **agencies)
+            self.assert_match(True, selector, **agencies)
+            self.assert_match(
+                True, selector, [departure("R"), departure("Q")], **agencies
+            )
 
     def test_mode_restricts_a_stop_alert_when_the_schedule_knows_it(self):
         bus = {"stop_id": "S", "route_type": 3}
@@ -404,7 +426,7 @@ class AlertSensorTests(unittest.TestCase):
     def test_static_schedule_supplies_station_and_directions(self):
         archive = health_fixture.build_archive(
             {
-                "routes.txt": "route_id,route_short_name,route_type\nR,1,3\nQ,2,\n",
+                "routes.txt": "route_id,agency_id,route_short_name,route_type\nR,A,1,3\nQ,,2,\n",
                 "stops.txt": "stop_id,parent_station\nS,station\nT,\n",
                 "trips.txt": (
                     "route_id,service_id,trip_id,direction_id\n"
@@ -425,6 +447,7 @@ class AlertSensorTests(unittest.TestCase):
         self.assertIsNone(validator.get_station("T"))
         self.assertEqual(validator.get_route_directions("S"), {"R": {1}, "Q": None})
         self.assertEqual(validator.get_route_directions("T"), {"R": {0}})
+        self.assertEqual(validator.get_route_agencies(), {"R": "A"})
         self.assertEqual(validator.get_route_types(), {"R": 3})
         self.assertEqual(validator.get_stop_trips("S"), {"r": "R", "q": "Q"})
         sensor = self.sensor()

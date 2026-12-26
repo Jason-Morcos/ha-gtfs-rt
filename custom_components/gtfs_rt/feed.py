@@ -197,6 +197,19 @@ class VehicleIndex(dict):
             observed_key, value = fitting[0]
         return None if self._is_ambiguous(trip.trip_id, observed_key) else value
 
+    def is_unresolved(self, trip, vehicle_id):
+        """Return whether only vehicles other than this one report the trip.
+
+        Then the vehicle is known to be elsewhere, unlike when nothing reports
+        the trip or this vehicle does without saying which run it is on.
+        """
+        key = trip_key(trip)
+        fitting = [
+            value for observed_key, value in self._by_trip_id.get(trip.trip_id, ())
+            if not _conflicts(key, observed_key)
+        ]
+        return bool(fitting) and all(value.vehicle_id != vehicle_id for value in fitting)
+
     def _is_ambiguous(self, trip_id, observed_key):
         """Return whether a report could belong to several known runs of a trip.
 

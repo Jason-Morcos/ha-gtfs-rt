@@ -184,7 +184,8 @@ a sensor without a `route` while that route has no departures. Alerts that name
 only a type of service, such as all buses, are ignored. One that names a stop and
 a type of service is hidden only when the static schedule shows that your routes
 are of another type. In a feed that covers
-several agencies, an alert for one whole agency appears on every sensor.
+several agencies, an alert for one whole agency also needs the static schedule to
+be kept off the other agencies' routes.
 
 When the feed is configured under the top-level `gtfs_rt:` key, the integration imports it into a Home Assistant config entry. That allows each route to appear as its own service device, so a line like `372` can group all of your chosen stops under a single device.
 

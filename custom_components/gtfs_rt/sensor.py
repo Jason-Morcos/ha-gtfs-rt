@@ -451,6 +451,7 @@ class PublicTransportData:
         return {
             "station_id": self._schedule_validator.get_station(stop_id),
             "route_directions": self._schedule_validator.get_route_directions(stop_id),
+            "route_agencies": self._schedule_validator.get_route_agencies(),
             "route_types": self._schedule_validator.get_route_types(),
             "stop_trips": self._schedule_validator.get_stop_trips(stop_id),
         }
@@ -861,6 +862,10 @@ class PublicTransportData:
             # its own location is still where this departure's vehicle is.
             if trip_vehicle:
                 position, occupancy = trip_vehicle.position, trip_vehicle.occupancy
+            elif isinstance(vehicles_trips, VehicleIndex) and vehicles_trips.is_unresolved(
+                trip, vehicle_id
+            ):
+                position = occupancy = None
             for stop in trip_update.stop_time_update:
                 if not stop.stop_id or stop.schedule_relationship in (
                     gtfs_realtime_pb2.TripUpdate.StopTimeUpdate.SKIPPED,

@@ -107,6 +107,7 @@ class StaticScheduleValidator:
         self._stations: dict[str, str] = {}
         # A None direction means some trips of the route do not declare one.
         self._directions: dict[tuple[str, str], set[int | None]] = defaultdict(set)
+        self._route_agencies: dict[str, str] = {}
         self._route_types: dict[str, int] = {}
         self._stop_trips: dict[str, dict[str, str]] = defaultdict(dict)
         self._route_stop_service_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -316,6 +317,10 @@ class StaticScheduleValidator:
             if stop == stop_id
         }
 
+    def get_route_agencies(self) -> dict[str, str]:
+        """Return the agency of each monitored route that declares one."""
+        return self._route_agencies
+
     def get_route_types(self) -> dict[str, int]:
         """Return the GTFS mode of each monitored route that declares one."""
         return self._route_types
@@ -376,6 +381,7 @@ class StaticScheduleValidator:
             "_departures_by_service", "_untimed_service_ids", "_frequency_windows_by_service",
             "_calendar", "_calendar_exceptions", "_agency_timezone",
             "_stations", "_directions", "_stop_trips", "_route_types",
+            "_route_agencies",
         ):
             setattr(self, field, getattr(candidate, field))
 
@@ -402,6 +408,8 @@ class StaticScheduleValidator:
                 route_id = row["route_id"]
                 if "" in self._monitored_routes or route_id in self._monitored_routes:
                     self._route_ids.add(route_id)
+                    if row.get("agency_id"):
+                        self._route_agencies[route_id] = row["agency_id"]
                     if (row.get("route_type") or "").strip().isdecimal():
                         self._route_types[route_id] = int(row["route_type"])
                     self._route_labels[route_id] = (

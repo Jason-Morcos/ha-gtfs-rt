@@ -21,6 +21,7 @@ class AlertSelector:
     route_id: str = ""
     stop_id: str = ""
     direction_id: int | None = None
+    agency_id: str = ""
     route_type: int | None = None
     trip_id: str = ""
     trip_start_date: str = ""
@@ -144,6 +145,7 @@ def matching_alerts(
     route_directions=None,
     stop_trips=None,
     route_types=None,
+    route_agencies=None,
     removed_trips=(),
 ) -> list[ServiceAlert]:
     """Return the active alerts for a stop, optionally limited to one route.
@@ -151,7 +153,8 @@ def matching_alerts(
     ``route_directions`` maps each route the static schedule has at this stop to
     its directions there, or to None when the schedule does not say, and
     ``stop_trips`` maps each trip it has at this stop to its route.
-    ``route_types`` maps its routes to their GTFS mode.
+    ``route_types`` and ``route_agencies`` map its routes to their GTFS mode and
+    agency.
     """
     route_directions = route_directions or {}
     stop_ids = {stop_id, station_id} if station_id else {stop_id}
@@ -165,13 +168,17 @@ def matching_alerts(
             report.route_id for reports in trips for report in reports if report.route_id
         }
         routes.update(route_directions)
-    here, unplaced = [], []
+    here, placed_by_stop, placed_by_route = [], [], []
     for removed in removed_trips:
         trip, serves = _place_removed(removed, stop_id, route_id, routes, stop_trips)
-        if serves is None:
-            unplaced.append(trip)
-        elif serves:
+        if serves:
             here.append(trip)
+        elif serves is None:
+            # An alert about the trip can say that it concerns this stop. Its
+            # route alone does not outweigh a schedule without the trip.
+            placed_by_stop.append(trip)
+            if not stop_trips or stop_id in removed.stop_ids:
+                placed_by_route.append(trip)
     trips.extend((trip,) for trip in here)
     if not route_id:
         routes.update(trip.route_id for trip in here if trip.route_id)
@@ -190,14 +197,24 @@ def matching_alerts(
             ):
                 return False
         if selector.names_trip:
-            candidates = trips
-            if selector.stop_id or selector.route_id:
-                # The alert itself says that the trip concerns this sensor.
-                candidates = [*trips, *((trip,) for trip in unplaced)]
-            if not any(_is_trip(selector, reports) for reports in candidates):
+            placed = []
+            if selector.stop_id == stop_id:
+                placed = placed_by_stop
+            elif selector.stop_id or selector.route_id:
+                placed = placed_by_route
+            # All of these are on the configured route, whatever a provider calls it.
+            if not any(
+                _is_trip(selector, reports, check_route=not route_id)
+                for reports in [*trips, *((trip,) for trip in placed)]
+            ):
+                return False
+        if selector.agency_id:
+            agencies = {_for_route(route, route_agencies or {}) for route in routes}
+            # Hide another agency's alert only when the schedule proves it.
+            if agencies and not agencies & {selector.agency_id, None}:
                 return False
         if selector.route_type is not None:
-            modes = {_basic_mode(_route_type(route, route_types or {})) for route in routes}
+            modes = {_basic_mode(_for_route(route, route_types or {})) for route in routes}
             wanted = _basic_mode(selector.route_type)
             # Hide another mode's alert only when the schedule proves it.
             if modes and not modes & {wanted, None} and wanted is not None:
@@ -261,8 +278,9 @@ def _selectors(entities):
             route_id=route_id,
             stop_id=entity.stop_id,
             direction_id=direction,
-            # A route or trip already implies its mode.
+            # A route or trip already implies its mode and agency.
             route_type=None if route_id or trip.trip_id else mode,
+            agency_id="" if route_id or trip.trip_id else entity.agency_id,
             trip_id=trip.trip_id,
             trip_start_date=trip.start_date,
             trip_start_time=trip.start_time,
@@ -293,22 +311,24 @@ def _place_removed(removed, stop_id, route_id, routes, stop_trips):
     if not removed.cancelled:
         return trip, False
     if stop_trips:
-        return trip, scheduled_route is not None
+        return trip, scheduled_route is not None or None
     if removed.stop_ids:
         return trip, None
     # Only the route is left to tell whether the trip would have come here.
     return trip, any(_same_id(known, route) for known in routes) or None
 
 
-def _is_trip(selector: AlertSelector, reports) -> bool:
+def _is_trip(selector: AlertSelector, reports, check_route: bool) -> bool:
     """Compare a selector with everything the providers reported about one trip."""
     if selector.trip_id and not any(
         _same_id(selector.trip_id, report.trip_id) for report in reports
     ):
         return False
-    routes = {report.route_id for report in reports if report.route_id}
-    if selector.route_id and (routes or not selector.trip_id):
-        if not any(_same_id(selector.route_id, route) for route in routes):
+    # A trip ID already implies the route, which providers may name differently.
+    if check_route and selector.route_id and not selector.trip_id:
+        if not any(
+            _same_id(selector.route_id, report.route_id) for report in reports
+        ):
             return False
     for wanted, field in (
         (selector.trip_start_date, "trip_start_date"),
@@ -333,11 +353,12 @@ def _same_id(left: str | None, right: str | None) -> bool:
     return normalize_prefixed_id(left) == normalize_prefixed_id(right)
 
 
-def _route_type(route: str, route_types) -> int | None:
-    if route in route_types:
-        return route_types[route]
+def _for_route(route: str, values):
+    """Look up a route that another provider may have prefixed."""
+    if route in values:
+        return values[route]
     return next(
-        (mode for known, mode in route_types.items() if _same_id(known, route)), None
+        (value for known, value in values.items() if _same_id(known, route)), None
     )
 
 
