@@ -402,7 +402,7 @@ def matching_alerts(
             # station's other platforms may have routes that do not come here.
             if not candidates and selector.stop_id == stop_id:
                 candidates = {selector.route_id}
-        if not selector.names_place:
+        if selector.agency_id and not selector.names_place:
             # A provider's own name for a route here says nothing about its agency.
             candidates = [r for r in candidates if route_agencies.lookup(r)] or candidates
         # One route has to satisfy the whole selector.

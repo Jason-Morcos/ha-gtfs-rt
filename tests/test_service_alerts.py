@@ -294,6 +294,17 @@ class AlertMatchingTests(unittest.TestCase):
                 route_agencies=agencies,
             )
 
+    def test_mode_alert_reaches_a_route_without_an_agency(self):
+        for route_type, expected in ((3, True), (2, True), (0, False)):
+            self.assert_match(
+                expected,
+                {"route_type": route_type},
+                [],
+                route_directions={"bus": None, "rail": None},
+                route_agencies={"rail": "B"},
+                route_types={"bus": 3, "rail": 2},
+            )
+
     def test_station_alert_keeps_a_trip_to_its_own_platform(self):
         alert = {"stop_id": "station", "trip": {"trip_id": "x"}}
         for station_trips, expected in (

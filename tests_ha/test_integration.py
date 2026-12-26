@@ -10,6 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity_component import async_update_entity
 
 from custom_components.gtfs_rt.config import normalize_feed_config
 from custom_components.gtfs_rt.diagnostics import async_get_config_entry_diagnostics
@@ -370,7 +371,10 @@ async def test_service_alerts_attribute_and_diagnostics(hass):
     with patch("custom_components.gtfs_rt.feed.requests.get", side_effect=get):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-    entity_id = er.async_get(hass).async_get_entity_id("sensor", "gtfs_rt", "stop")
+        # Alerts load in the background, so they show on the next update.
+        entity_id = er.async_get(hass).async_get_entity_id("sensor", "gtfs_rt", "stop")
+        await async_update_entity(hass, entity_id)
+        await hass.async_block_till_done()
     attributes = hass.states.get(entity_id).attributes
     assert [a["header"] for a in attributes["Service alerts"]] == ["Stop closed"]
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
