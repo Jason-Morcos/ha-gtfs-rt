@@ -243,3 +243,4 @@ requires discovery, standalone tests and all selected versions to pass.
 
 The [upstream v1.0.0 review](docs/upstream-v1-review.md) records the adopted changes
 and the fork contracts retained from the comparison.
+The [upstream v1.1.0 review](docs/upstream-v1.1-review.md) covers the release after it.

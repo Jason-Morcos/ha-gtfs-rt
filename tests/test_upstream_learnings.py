@@ -143,6 +143,65 @@ class UpstreamFeedTests(unittest.TestCase):
         row.vehicle.id = trip.vehicle.id = "bus"
         self.assertNotIn("R", self.refresh(maps=({}, FEED.VehicleIndex(vehicles), {})))
 
+    def refresh_with_vehicles(self, vehicles):
+        vehicles.header.gtfs_realtime_version = "2.0"
+        self.data._vehicle_position_url = "https://example.org/vehicles"
+        with patch.object(
+            SENSOR.requests,
+            "get",
+            return_value=Mock(content=vehicles.SerializeToString()),
+        ):
+            maps = self.data._get_vehicle_positions()
+        self.assertIsNone(self.data.vehicle_feed_error)
+        return self.refresh(maps=maps)
+
+    @staticmethod
+    def add_vehicle(feed, vehicle_id, trip_id, latitude, route="", start_time=""):
+        row = feed.entity.add(id=str(len(feed.entity))).vehicle
+        row.vehicle.id, row.trip.trip_id = vehicle_id, trip_id
+        row.position.latitude, row.position.longitude = latitude, 1
+        row.occupancy_status = latitude
+        if route:
+            row.trip.route_id = route
+        if start_time:
+            row.trip.start_time = start_time
+        return row
+
+    def test_vehicle_reported_on_trip_wins_over_named_vehicle_on_another_trip(self):
+        self.add_trip().vehicle.id = "named"
+        for reported_id in ("actual", ""):
+            with self.subTest(reported_id=reported_id):
+                vehicles = pb.FeedMessage()
+                self.add_vehicle(vehicles, reported_id, "t", 1)
+                self.add_vehicle(vehicles, "named", "previous-trip", 5)
+                detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+                self.assertEqual(detail.position.latitude, 1)
+                self.assertEqual(detail.occupancy, "MANY_SEATS_AVAILABLE")
+
+    def test_named_vehicle_is_kept_when_no_other_vehicle_reports_the_trip(self):
+        self.add_trip().vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "previous-trip", 5)
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 5)
+        self.assertEqual(detail.occupancy, "FULL")
+
+    def test_named_vehicle_disambiguates_vehicles_sharing_a_trip(self):
+        self.add_trip(route="").vehicle.id = "b"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "a", "t", 1, route="R")
+        self.add_vehicle(vehicles, "b", "t", 2, route="R")
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 2)
+
+    def test_named_vehicle_on_an_earlier_run_of_the_same_trip_does_not_win(self):
+        self.add_trip("f", start_time="08:10:00").vehicle.id = "named"
+        vehicles = pb.FeedMessage()
+        self.add_vehicle(vehicles, "named", "f", 5, start_time="08:00:00")
+        self.add_vehicle(vehicles, "actual", "f", 1, start_time="08:10:00")
+        detail = self.refresh_with_vehicles(vehicles)["R"]["S"][0]
+        self.assertEqual(detail.position.latitude, 1)
+
     def test_vehicle_outage_does_not_break_trips_and_recovery_clears_status(self):
         self.add_trip()
         self.data._vehicle_position_url = "https://example.org/vehicles"

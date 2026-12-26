@@ -788,7 +788,10 @@ class PublicTransportData:
                 continue
 
             trip = trip_update.trip
-            trip_vehicle = vehicles_trips.for_trip(trip) if isinstance(vehicles_trips, VehicleIndex) else None
+            trip_vehicle = (
+                vehicles_trips.for_trip(trip, trip_update.vehicle.id)
+                if isinstance(vehicles_trips, VehicleIndex) else None
+            )
             route_id = trip.route_id or (trip_vehicle.route_id if trip_vehicle else "")
             vehicle_id = trip_update.vehicle.id or (
                 trip_vehicle.vehicle_id if trip_vehicle else
@@ -796,7 +799,9 @@ class PublicTransportData:
             )
             position = vehicle_positions.get(vehicle_id)
             occupancy = vehicle_occupancy.get(vehicle_id)
-            if trip_vehicle and not trip_update.vehicle.id:
+            # The feeds can disagree about which vehicle runs a trip. Trust the
+            # one reported on it; the named one may still be on another trip.
+            if trip_vehicle:
                 position, occupancy = trip_vehicle.position, trip_vehicle.occupancy
             for stop in trip_update.stop_time_update:
                 if not stop.stop_id or stop.schedule_relationship in (

@@ -112,6 +112,7 @@ class VehicleIndex(dict):
         self._trip_instances = {}
         self._by_trip = {}
         self._by_trip_id = {}
+        self._by_vehicle_id = {}
         for entity in feed.entity:
             if entity.is_deleted or not entity.HasField("vehicle"):
                 continue
@@ -140,6 +141,8 @@ class VehicleIndex(dict):
             if not row.trip.trip_id:
                 continue
             key = trip_key(row.trip)
+            if value.vehicle_id:
+                self._by_vehicle_id.setdefault(value.vehicle_id, []).append((key, value))
             previous = self._by_trip.get(key, value)
             self._by_trip[key] = value if previous == value else None
             previous = self._by_trip_id.get(row.trip.trip_id, (key, value))
@@ -157,10 +160,20 @@ class VehicleIndex(dict):
             if trip.trip_id:
                 self._trip_instances.setdefault(trip.trip_id, set()).add(trip_key(trip))
 
-    def for_trip(self, trip):
+    def for_trip(self, trip, vehicle_id=None):
+        """Return the vehicle on a trip, preferring the one the trip names."""
         if not trip.trip_id:
             return None
         key = trip_key(trip)
+        # The named vehicle wins only if it reports this trip: it may still be
+        # finishing another one, or several vehicles may share this trip ID.
+        named = {
+            value
+            for observed_key, value in self._by_vehicle_id.get(vehicle_id, ())
+            if observed_key[0] == trip.trip_id and not _conflicts(key, observed_key)
+        }
+        if len(named) == 1:
+            return named.pop()
         if key in self._by_trip:
             value = self._by_trip[key]
             if value is None:
@@ -172,17 +185,11 @@ class VehicleIndex(dict):
                 return None
             observed_key, value = candidate
         # A known conflicting service instance cannot lend position or route.
-        if any(
-            expected and observed and expected != observed
-            for expected, observed in zip(key[1:], observed_key[1:])
-        ):
+        if _conflicts(key, observed_key):
             return None
         compatible = [
             instance for instance in self._trip_instances.get(trip.trip_id, ())
-            if not any(
-                expected and observed and expected != observed
-                for expected, observed in zip(instance[1:], observed_key[1:])
-            )
+            if not _conflicts(instance, observed_key)
         ]
         # One incomplete VehiclePosition is not evidence that several known
         # frequency/service-day instances share its route, position or occupancy.
@@ -190,6 +197,14 @@ class VehicleIndex(dict):
                for index in (1, 2)):
             return None
         return value
+
+
+def _conflicts(expected_key, observed_key):
+    """Return whether two keys name known, different runs of a trip."""
+    return any(
+        expected and observed and expected != observed
+        for expected, observed in zip(expected_key[1:], observed_key[1:])
+    )
 
 
 def trip_key(trip):
