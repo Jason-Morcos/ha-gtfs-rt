@@ -330,7 +330,7 @@ class IdIndex(dict):
 
     def similar(self, key: str) -> list[str]:
         """Return the known IDs that an unknown one could stand for."""
-        if key in self or key in self.others:
+        if self.knows(key):
             return []
         # Built on the first miss, once the index has been filled.
         if self._aliases is None:
@@ -346,9 +346,12 @@ class IdIndex(dict):
     def same(self, left: str | None, right: str | None) -> bool:
         """Compare IDs across providers, unless both are known as they are."""
         return same_id(left, right) and (
-            left == right
-            or not all(key in self or key in self.others for key in (left, right))
+            left == right or not (self.knows(left) and self.knows(right))
         )
+
+    def knows(self, key: str) -> bool:
+        """Return whether the source of the index has this very ID."""
+        return key in self or key in self.others
 
 
 def route_id_matches(configured_route: str, observed_route: str | None) -> bool:

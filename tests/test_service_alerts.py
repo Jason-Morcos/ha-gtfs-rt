@@ -268,6 +268,54 @@ class AlertMatchingTests(unittest.TestCase):
                     trip_directions={"x": 1},
                 )
 
+    def test_prefixed_configured_route_accepts_the_same_route_without_a_prefix(self):
+        two = ALERTS.IdIndex({"1_7": None}, frozenset({"1_7", "2_7"}))
+        one = ALERTS.IdIndex({"1_7": None}, frozenset({"1_7"}))
+        both = ALERTS.IdIndex({"1_7": None}, frozenset({"1_7", "7"}))
+        for schedule, expected in ((None, True), (one, True), (two, False), (both, False)):
+            context = {"route": "1_7", "route_directions": schedule}
+            self.assert_match(expected, {"route_id": "7"}, **context)
+            self.assert_match(True, {"route_id": "1_7"}, **context)
+            self.assert_match(False, {"route_id": "2_7"}, **context)
+            self.assert_match(
+                expected,
+                {"trip": {"trip_id": "x"}},
+                removed_trips=self.removed(route="7"),
+                **context,
+            )
+        self.assert_match(
+            True, {"route_id": "7", "stop_id": "S"}, route="1_7", route_directions=two
+        )
+
+    def test_exact_trip_on_another_scheduled_route_does_not_match(self):
+        context = {
+            "stop_trips": {"t": "Q"},
+            "route_directions": ALERTS.IdIndex({"Q": None}, frozenset({"Q", "R"})),
+        }
+        for route, expected in (("R", False), ("Q", True), ("provider:Q", True)):
+            alert = {"trip": {"trip_id": "t", "route_id": route}}
+            self.assert_match(expected, alert, [departure("Q")], **context)
+
+    def test_run_without_a_trip_id_keeps_to_its_direction(self):
+        run = {"route_id": "R", "start_date": "20260403", "start_time": "08:00:00"}
+        feed = message()
+        trip = feed.entity.add(id="x").trip_update.trip
+        trip.schedule_relationship, trip.direction_id = trip.CANCELED, 1
+        for field, value in run.items():
+            setattr(trip, field, value)
+        removed = ALERTS.build_removed_trips(feed)
+        for here, expected in (({0}, False), ({1}, True), (None, True)):
+            for route in ("R", ""):
+                for place in ({}, {"stop_id": "station"}):
+                    self.assert_match(
+                        expected,
+                        {"trip": run, **place},
+                        route=route,
+                        station_id="station",
+                        removed_trips=removed,
+                        route_directions={"R": here},
+                    )
+
     def test_agency_settles_which_of_two_similar_trips_is_meant(self):
         trips = [departure("a", "1_t"), departure("b", "2_t")]
         context = {
