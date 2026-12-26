@@ -188,6 +188,20 @@ class AlertMatchingTests(unittest.TestCase):
                 False, {**trip, "route_id": "R"}, route="R", stop_trips={"z": "R"}, **context
             )
 
+    def test_cancellation_that_lists_only_other_stops(self):
+        feed = message()
+        update = feed.entity.add(id="x").trip_update
+        update.trip.trip_id, update.trip.route_id = "x", "R"
+        update.trip.schedule_relationship = pb.TripDescriptor.CANCELED
+        update.stop_time_update.add(stop_id="other")
+        context = {"route": "R", "removed_trips": ALERTS.build_removed_trips(feed)}
+        alert = {"trip": {"trip_id": "x"}}
+        self.assert_match(True, alert, stop_trips={"x": "R"}, **context)
+        self.assert_match(False, alert, stop_trips={"z": "R"}, **context)
+        self.assert_match(False, alert, **context)
+        self.assert_match(True, {**alert, "stop_id": "S"}, **context)
+        self.assert_match(True, alert, stop="other", **context)
+
     def test_alert_for_a_trip_that_skips_the_stop(self):
         alert = {"trip": {"trip_id": "x"}}
         skipping = self.removed("S", relationship=pb.TripDescriptor.SCHEDULED)
@@ -216,6 +230,8 @@ class AlertMatchingTests(unittest.TestCase):
         types = {"route_types": {"R": 2, "Q": 3}}
         self.assert_match(True, bus, [departure("R"), departure("Q")], **types)
         self.assert_match(False, bus, [departure("R")], **types)
+        # Another provider may prefix the route that the schedule knows.
+        self.assert_match(False, bus, [departure("1_R")], **types)
         # The route is more specific than the mode next to it.
         self.assert_match(True, {"route_id": "R", "route_type": 3}, route="R", **types)
 
@@ -255,6 +271,14 @@ class AlertAttributeTests(unittest.TestCase):
         result = self.attributes(alert)
         self.assertEqual((result["cause"], result["effect"]), ("CONSTRUCTION", "DETOUR"))
         self.assertEqual(result["until"], "2026-04-03T13:00:00-07:00")
+        # Overlapping and adjoining periods keep it active; a gap ends it.
+        alert.active_period.add(start=ts + 3600, end=ts + 7200)
+        alert.active_period.add(start=4, end=ts + 60)
+        alert.active_period.add(start=ts + 9000, end=0)
+        self.assertEqual(self.attributes(alert)["until"], "2026-04-03T14:00:00-07:00")
+        alert.active_period.add(start=ts + 7000, end=0)
+        self.assertIsNone(self.attributes(alert)["until"])
+        del alert.active_period[2:]
         alert.active_period[1].end = 2**63
         self.assertIsNone(self.attributes(alert)["until"])
 

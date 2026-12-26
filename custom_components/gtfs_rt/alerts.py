@@ -43,15 +43,19 @@ class ServiceAlert:
     periods: tuple[tuple[int, int], ...]
     selectors: frozenset[AlertSelector]
 
-    def active_period(self, now: dt.datetime) -> tuple[int, int] | None:
-        """Return the (start, end) that includes now; 0 means unbounded."""
+    def active_until(self, now: dt.datetime) -> int | None:
+        """Return when the alert stops being active: 0 if open, None if inactive."""
         if not self.periods:
-            return 0, 0
-        timestamp = now.timestamp()
-        for start, end in self.periods:
-            if start <= timestamp and (not end or timestamp < end):
-                return start, end
-        return None
+            return 0
+        timestamp = until = now.timestamp()
+        # Periods may overlap or follow on from each other, in any order.
+        for start, end in sorted(self.periods):
+            if start > until:
+                break
+            if not end:
+                return 0
+            until = max(until, end)
+        return until if until > timestamp else None
 
 
 @dataclass(frozen=True)
@@ -65,8 +69,9 @@ class RemovedTrip:
     route_id: str
     trip_start_date: str
     trip_start_time: str
-    # The affected stops; empty when a cancellation does not list them.
+    # A cancellation may list only some of its stops, or none.
     stop_ids: frozenset[str]
+    cancelled: bool
 
 
 def build_removed_trips(feed) -> list[RemovedTrip]:
@@ -98,6 +103,7 @@ def build_removed_trips(feed) -> list[RemovedTrip]:
                     trip.start_date,
                     trip.start_time,
                     stop_ids,
+                    cancelled,
                 )
             )
     return removed
@@ -191,7 +197,7 @@ def matching_alerts(
             if not any(_is_trip(selector, reports) for reports in candidates):
                 return False
         if selector.route_type is not None:
-            modes = {_basic_mode((route_types or {}).get(route)) for route in routes}
+            modes = {_basic_mode(_route_type(route, route_types or {})) for route in routes}
             wanted = _basic_mode(selector.route_type)
             # Hide another mode's alert only when the schedule proves it.
             if modes and not modes & {wanted, None} and wanted is not None:
@@ -214,18 +220,18 @@ def matching_alerts(
     return [
         alert
         for alert in alerts
-        if alert.active_period(now) is not None and any(map(matches, alert.selectors))
+        if alert.active_until(now) is not None and any(map(matches, alert.selectors))
     ]
 
 
 def alert_attributes(alert: ServiceAlert, now: dt.datetime, language: str) -> dict:
     """Serialize an active alert, with texts in ``language`` when available."""
-    period = alert.active_period(now)
+    end = alert.active_until(now)
     until = None
-    if period and period[1]:
+    if end:
         try:
             until = (
-                dt.datetime.fromtimestamp(period[1], dt.timezone.utc)
+                dt.datetime.fromtimestamp(end, dt.timezone.utc)
                 .astimezone(now.tzinfo)
                 .isoformat()
             )
@@ -282,12 +288,14 @@ def _place_removed(removed, stop_id, route_id, routes, stop_trips):
     trip = replace(removed, route_id=route)
     if route_id and route and not route_id_matches(route_id, route):
         return trip, False
-    if removed.stop_ids:
-        if stop_id not in removed.stop_ids:
-            return trip, False
+    if stop_id in removed.stop_ids:
         return trip, True if route or not route_id else None
+    if not removed.cancelled:
+        return trip, False
     if stop_trips:
         return trip, scheduled_route is not None
+    if removed.stop_ids:
+        return trip, None
     # Only the route is left to tell whether the trip would have come here.
     return trip, any(_same_id(known, route) for known in routes) or None
 
@@ -323,6 +331,14 @@ def _same_id(left: str | None, right: str | None) -> bool:
     if has_numeric_prefix(left) and has_numeric_prefix(right):
         return False
     return normalize_prefixed_id(left) == normalize_prefixed_id(right)
+
+
+def _route_type(route: str, route_types) -> int | None:
+    if route in route_types:
+        return route_types[route]
+    return next(
+        (mode for known, mode in route_types.items() if _same_id(known, route)), None
+    )
 
 
 def _basic_mode(route_type: int | None) -> int | None:
