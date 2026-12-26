@@ -143,6 +143,35 @@ class AlertMatchingTests(unittest.TestCase):
         run = {"route_id": "R", "start_date": "20260403"}
         self.assert_match(True, {"trip": run}, [mapped], route="R")
 
+    def test_unprefixed_trip_id_has_to_be_unambiguous(self):
+        alert = {"trip": {"trip_id": "t"}}
+        self.assert_match(True, alert, [departure(trip="1_t")])
+        self.assert_match(False, alert, [departure(trip="1_t"), departure(trip="2_t")])
+        self.assert_match(True, alert, [departure(trip="1_t"), departure(trip="t")])
+
+    def test_direction_of_a_run_is_that_of_its_trip(self):
+        run = {"trip": {"route_id": "R", "direction_id": 0, "start_time": "08:00:00"}}
+        both = {"route": "R", "route_directions": {"R": {0, 1}}}
+        for direction, expected in ((0, True), (1, False), (None, True)):
+            trip = departure(trip_start_time="08:00:00", _direction_id=direction)
+            self.assert_match(expected, run, [trip], **both)
+        trip = departure(trip_start_time="08:00:00")
+        self.assert_match(False, run, [trip], trip_directions={"t": 1}, **both)
+        self.assert_match(True, run, [trip], trip_directions={"t": 0}, **both)
+
+    def test_cancelled_run_without_a_trip_id_keeps_its_route(self):
+        feed = message()
+        trip = feed.entity.add(id="x").trip_update.trip
+        trip.route_id, trip.start_time = "Q", "08:00:00"
+        trip.schedule_relationship = trip.CANCELED
+        context = {
+            "removed_trips": ALERTS.build_removed_trips(feed),
+            "route_directions": {"Q": None},
+        }
+        for route, expected in (("R", False), ("Q", True)):
+            run = {"trip": {"route_id": route, "start_time": "08:00:00"}}
+            self.assert_match(expected, run, **context)
+
     def test_prefixed_trip_on_another_route_does_not_match(self):
         alert = {"trip": {"trip_id": "t", "route_id": "R"}}
         self.assert_match(False, alert, [departure("2_Q", "2_t")])
@@ -307,6 +336,10 @@ class AlertMatchingTests(unittest.TestCase):
             self.assert_match(False, selector, route="Q", **known)
             self.assert_match(False, selector, route="R")
         self.assert_match(False, {"route_type": 9999}, route="R", **known)
+        for basic, extended in ((6, 1300), (12, 405), (2, 109), (1100, 1100)):
+            self.assert_match(
+                True, {"route_type": basic}, route="R", route_types={"R": extended}
+            )
         other = {"route_type": 3, "agency_id": "2"}
         self.assert_match(False, other, route="R", **known)
 
@@ -528,6 +561,8 @@ class AlertSensorTests(unittest.TestCase):
         self.assertEqual(validator.get_route_types(), {"R": 3})
         self.assertEqual(validator.get_stop_trips("S"), {"r": "R", "q": "Q"})
         sensor = self.sensor()
+        self.assertEqual(validator.get_trip_directions(), {"r": 1, "back": 0})
+        validator._last_refresh = NOW
         sensor.data._schedule_validator = validator
         alerts = message()
         add_alert(alerts, "Station closed", stop_id="station")
@@ -535,6 +570,12 @@ class AlertSensorTests(unittest.TestCase):
         sensor.data.alerts = ALERTS.build_alerts(alerts)
         found = sensor._get_service_alerts([])
         self.assertEqual([alert["header"] for alert in found], ["Station closed"])
+        # Once it has expired, the schedule must not hide live alerts.
+        validator._load_error = "OSError"
+        self.assertEqual(len(sensor._get_service_alerts([])), 1)
+        validator._last_refresh = NOW - dt.timedelta(days=60)
+        found = sensor._get_service_alerts([])
+        self.assertEqual([alert["header"] for alert in found], ["Other direction"])
 
 
 if __name__ == "__main__":

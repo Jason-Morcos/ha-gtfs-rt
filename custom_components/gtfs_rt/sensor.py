@@ -446,9 +446,13 @@ class PublicTransportData:
 
     def get_alert_context(self, stop_id):
         """Return what the static schedule knows about matching alerts here."""
-        if not self._schedule_validator:
+        # An expired schedule must not hide current alerts.
+        if not self._schedule_validator or not self._schedule_validator.has_valid_schedule(
+            dt_util.now()
+        ):
             return {}
         return {
+            "trip_directions": self._schedule_validator.get_trip_directions(),
             "station_id": self._schedule_validator.get_station(stop_id),
             "route_directions": self._schedule_validator.get_route_directions(stop_id),
             "route_agencies": self._schedule_validator.get_route_agencies(),
@@ -894,6 +898,8 @@ class PublicTransportData:
                     route_id=route_id or None,
                     _stop_sequence=("gtfs_rt", stop.stop_sequence)
                     if stop.HasField("stop_sequence") else None,
+                    _direction_id=trip.direction_id
+                    if trip.HasField("direction_id") else None,
                 )
                 departure_times.setdefault(route_id, {}).setdefault(stop.stop_id, []).append(details)
 

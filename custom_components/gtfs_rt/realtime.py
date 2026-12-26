@@ -34,6 +34,7 @@ class StopDetails:
     # Keep original reports when a preferred provider omits service-instance
     # metadata. Later cache/stop-wide merges must retain the same evidence.
     _reports: tuple[StopDetails, ...] = field(default=(), compare=False, repr=False)
+    _direction_id: int | None = field(default=None, compare=False, repr=False)
 
 
 DUPLICATE_DEPARTURE_WINDOW = dt.timedelta(minutes=2)

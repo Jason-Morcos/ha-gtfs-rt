@@ -80,6 +80,7 @@ class RemovedTrip:
     # A cancellation may list only some of its stops, or none.
     stop_ids: frozenset[str]
     cancelled: bool
+    _direction_id: int | None = None
 
 
 def build_removed_trips(feed) -> list[RemovedTrip]:
@@ -112,6 +113,7 @@ def build_removed_trips(feed) -> list[RemovedTrip]:
                     trip.start_time,
                     stop_ids,
                     cancelled,
+                    trip.direction_id if trip.HasField("direction_id") else None,
                 )
             )
     return removed
@@ -153,6 +155,7 @@ def matching_alerts(
     stop_trips=None,
     route_types=None,
     route_agencies=None,
+    trip_directions=None,
     removed_trips=(),
 ) -> list[ServiceAlert]:
     """Return the active alerts for a stop, optionally limited to one route.
@@ -161,7 +164,7 @@ def matching_alerts(
     its directions there, or to None when the schedule does not say, and
     ``stop_trips`` maps each trip it has at this stop to its route.
     ``route_types`` and ``route_agencies`` map its routes to their GTFS mode and
-    agency.
+    agency, and ``trip_directions`` its trips to their direction.
     """
     active = [alert for alert in alerts if alert.active_until(now) is not None]
     if not active:
@@ -170,6 +173,7 @@ def matching_alerts(
     route_agencies = _index(route_agencies)
     route_types = _index(route_types)
     stop_trips = _index(stop_trips)
+    trip_directions = _index(trip_directions)
     stop_ids = {stop_id, station_id} if station_id else {stop_id}
     # Each trip is the group of reports that providers made about it.
     trips = [(detail._reports or (detail,), _HERE) for detail in departures]
@@ -196,11 +200,16 @@ def matching_alerts(
         for trip_id in {normalize_prefixed_id(report.trip_id) for report in trip[0]}:
             trips_by_id.setdefault(trip_id, []).append(trip)
 
-    def fits_route(selector: AlertSelector, route: str | None) -> bool:
-        """Compare with what the schedule knows about one route at this stop."""
+    def fits_route(
+        selector: AlertSelector, route: str | None, directions=None
+    ) -> bool:
+        """Compare with what the schedule knows about one route at this stop.
+
+        ``directions`` are those of a particular trip, when known.
+        """
         agency = route_agencies.lookup(route)
         mode = _basic_mode(route_types.lookup(route))
-        directions = route_directions.lookup(route)
+        directions = directions or route_directions.lookup(route)
         wanted_mode = _basic_mode(selector.route_type)
         # An alert for a whole mode has to be known to concern this route.
         if selector.route_type is not None and not selector.names_place:
@@ -227,9 +236,24 @@ def matching_alerts(
         names_route_here = selector.route_id and (
             route_id or any(same_id(route, selector.route_id) for route in routes)
         )
-        for reports, place in candidates:
-            if not _is_trip(selector, reports, check_route=not route_id):
-                continue
+        found = [
+            trip for trip in candidates
+            if _is_trip(selector, trip[0], check_route=not route_id)
+        ]
+        if selector.trip_id:
+            # Two agencies' trips can look the same without their prefixes.
+            ids = {
+                report.trip_id for reports, _ in found for report in reports
+                if same_id(selector.trip_id, report.trip_id)
+            }
+            if selector.trip_id in ids:
+                found = [
+                    trip for trip in found
+                    if any(report.trip_id == selector.trip_id for report in trip[0])
+                ]
+            elif len(ids) > 1:
+                return False
+        for reports, place in found:
             # Departures of a configured route are on it, whatever a provider calls it.
             trip_routes = {route_id} if route_id else {
                 report.route_id for report in reports if report.route_id
@@ -247,7 +271,10 @@ def matching_alerts(
                 or (place == _UNKNOWN and names_route_here)
             ):
                 continue
-            if all(fits_route(selector, route) for route in trip_routes):
+            directions = {report._direction_id for report in reports} - {None} or {
+                trip_directions.lookup(report.trip_id) for report in reports
+            } - {None}
+            if all(fits_route(selector, route, directions) for route in trip_routes):
                 return True
         return False
 
@@ -364,7 +391,10 @@ def _is_trip(selector: AlertSelector, reports, check_route: bool) -> bool:
     if (
         check_route
         and selector.route_id
-        and not any(selector.trip_id == report.trip_id for report in reports)
+        and not (
+            selector.trip_id
+            and any(selector.trip_id == report.trip_id for report in reports)
+        )
     ):
         routes = {report.route_id for report in reports if report.route_id}
         if (routes or not selector.trip_id) and not any(
@@ -387,9 +417,14 @@ def _basic_mode(route_type: int | None) -> int | None:
     """Reduce an extended GTFS route type to its basic one, or None if unknown."""
     if route_type is None or 0 <= route_type <= 12:
         return route_type
-    return {1: 2, 2: 3, 4: 1, 7: 3, 8: 11, 9: 0, 10: 4, 12: 4, 14: 7}.get(
-        route_type // 100
-    )
+    if route_type == 405:
+        return 12  # Monorail is listed among the urban railways.
+    families = {
+        1: 2, 2: 3, 3: 2, 4: 1, 5: 1, 6: 1, 7: 3, 8: 11, 9: 0, 10: 4, 12: 4, 13: 6, 14: 7
+    }
+    # Air, taxi and other services have no basic type.
+    known = route_type if 100 <= route_type < 1800 else None
+    return families.get(route_type // 100, known)
 
 
 def _enum_name(alert, field: str, enum) -> str | None:

@@ -108,6 +108,7 @@ class StaticScheduleValidator:
         self._stations: dict[str, str] = {}
         # A None direction means some trips of the route do not declare one.
         self._directions: dict[tuple[str, str], set[int | None]] = defaultdict(set)
+        self._trip_directions: IdIndex = IdIndex()
         self._route_agencies: IdIndex = IdIndex()
         self._route_types: IdIndex = IdIndex()
         self._stop_trips: dict[str, IdIndex] = defaultdict(IdIndex)
@@ -306,6 +307,16 @@ class StaticScheduleValidator:
         """Return a human-friendly route label when the static feed provides one."""
         return self._route_labels.get(route_id)
 
+    def has_valid_schedule(self, now: dt.datetime) -> bool:
+        """Return whether a schedule is loaded and has not expired."""
+        return self._last_refresh is not None and (
+            self._load_error is None or self._can_serve_stale(now)
+        )
+
+    def get_trip_directions(self) -> IdIndex:
+        """Return the direction of each trip at a monitored stop that has one."""
+        return self._trip_directions
+
     def get_station(self, stop_id: str) -> str | None:
         """Return the station a stop is a platform of."""
         return self._stations.get(stop_id)
@@ -382,7 +393,7 @@ class StaticScheduleValidator:
             "_departures_by_service", "_untimed_service_ids", "_frequency_windows_by_service",
             "_calendar", "_calendar_exceptions", "_agency_timezone",
             "_stations", "_directions", "_stop_trips", "_route_types",
-            "_route_agencies",
+            "_route_agencies", "_trip_directions",
         ):
             setattr(self, field, getattr(candidate, field))
 
@@ -476,6 +487,8 @@ class StaticScheduleValidator:
                     continue
                 self._directions[(route_id, stop_id)].add(trip_directions.get(trip_id))
                 self._stop_trips[stop_id][trip_id] = route_id
+                if trip_id in trip_directions:
+                    self._trip_directions[trip_id] = trip_directions[trip_id]
                 if not departure_value:
                     self._untimed_service_ids[(route_id, stop_id)].add(service_id)
                     continue
